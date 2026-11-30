@@ -82,9 +82,12 @@ dbus (send)
     member="{Request,Release}Name"
     peer=(name=org.freedesktop.DBus, label=unconfined),
 
+# GNOME's notification service queries the bus daemon at '/' for the
+# sender's PID before forwarding Notify to GNOME Shell. Allow credential
+# lookups on both the canonical and root object paths.
 dbus (send)
     bus=###DBUS_BUS###
-    path=/org/freedesktop/DBus
+    path={/,/org/freedesktop/DBus}
     interface=org.freedesktop.DBus
     member="GetConnectionUnix{ProcessID,User}"
     peer=(name=org.freedesktop.DBus, label=unconfined),
