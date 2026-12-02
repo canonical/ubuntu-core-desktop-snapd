@@ -354,6 +354,55 @@ func (s *clientSuite) TestServicesStartOneAgentFailure(c *C) {
 	c.Check(stopFailures, HasLen, 0)
 }
 
+func (s *clientSuite) TestServicesStartIgnoresUnavailableSessionAgent(c *C) {
+	const uid = 9001
+	socket := filepath.Join(dirs.XdgRuntimeDirBase, fmt.Sprint(uid), "snapd-session-agent.socket")
+	err := os.MkdirAll(filepath.Dir(socket), 0755)
+	c.Assert(err, IsNil)
+
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: socket, Net: "unix"})
+	c.Assert(err, IsNil)
+	listener.SetUnlinkOnClose(false)
+	c.Assert(listener.Close(), IsNil)
+
+	cli := client.NewForUids(uid)
+	startFailures, stopFailures, err := cli.ServicesStart(
+		context.Background(),
+		[]string{"service1.service"},
+		client.ClientServicesStartOptions{},
+	)
+	c.Assert(err, IsNil)
+	c.Check(startFailures, HasLen, 0)
+	c.Check(stopFailures, HasLen, 0)
+}
+
+func (s *clientSuite) TestServicesStartIgnoresDisconnectedSessionAgent(c *C) {
+	const uid = 9002
+	socket := filepath.Join(dirs.XdgRuntimeDirBase, fmt.Sprint(uid), "snapd-session-agent.socket")
+	err := os.MkdirAll(filepath.Dir(socket), 0755)
+	c.Assert(err, IsNil)
+
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: socket, Net: "unix"})
+	c.Assert(err, IsNil)
+	go func() {
+		conn, err := listener.AcceptUnix()
+		if err == nil {
+			conn.Close()
+		}
+	}()
+	defer listener.Close()
+
+	cli := client.NewForUids(uid)
+	startFailures, stopFailures, err := cli.ServicesStart(
+		context.Background(),
+		[]string{"service1.service"},
+		client.ClientServicesStartOptions{},
+	)
+	c.Assert(err, IsNil)
+	c.Check(startFailures, HasLen, 0)
+	c.Check(stopFailures, HasLen, 0)
+}
+
 func (s *clientSuite) TestServicesStartBadErrors(c *C) {
 	errorValue := "null"
 	s.handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
