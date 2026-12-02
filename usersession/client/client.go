@@ -23,6 +23,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -31,10 +32,12 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/snapcore/snapd/client/clientutil"
 	"github.com/snapcore/snapd/dirs"
+	"github.com/snapcore/snapd/logger"
 	"github.com/snapcore/snapd/systemd"
 )
 
@@ -279,6 +282,13 @@ func decodeServiceErrors(uid int, errorValue map[string]any, kind string) ([]Ser
 	return failures, err
 }
 
+func sessionAgentGone(err error) bool {
+	return errors.Is(err, io.EOF) ||
+		errors.Is(err, syscall.ENOENT) ||
+		errors.Is(err, syscall.ECONNREFUSED) ||
+		errors.Is(err, syscall.ECONNRESET)
+}
+
 // ServiceInstruction is the json representation of possible arguments
 // for the user session rest api to control services. Arguments allowed for
 // start/stop/restart are all listed here, and closely reflect possible arguments
@@ -311,8 +321,14 @@ func (client *Client) decodeControlResponses(responses []*response) (startFailur
 				}
 			}
 		}
-		if resp.err != nil && err == nil {
-			err = resp.err
+		if resp.err != nil {
+			if sessionAgentGone(resp.err) {
+				logger.Noticef("ignoring service-control request for uid %d because the session agent disappeared: %v", resp.uid, resp.err)
+				continue
+			}
+			if err == nil {
+				err = resp.err
+			}
 		}
 	}
 	return startFailures, stopFailures, err
