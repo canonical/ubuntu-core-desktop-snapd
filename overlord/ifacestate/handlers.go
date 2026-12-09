@@ -202,6 +202,13 @@ func (m *InterfaceManager) doSetupProfiles(task *state.Task, tomb *tomb.Tomb) er
 		return err
 	}
 
+	// The manager may have started before the snapd snap was installed
+	// (during preseeding the state is empty at startup), so select the
+	// system snap mapper here as well. Without it, gadget connections that
+	// refer to the "system" snap are resolved to the wrong snap name and
+	// silently ignored.
+	selectInterfaceMapperForInfo(snapInfo)
+
 	if len(snapInfo.BadInterfaces) > 0 {
 		st.Warnf("%s", snap.BadInterfacesSummary(snapInfo))
 	}
@@ -1606,15 +1613,35 @@ func waitChainSearch(startT, searchT *state.Task, seenTasks map[string]bool) boo
 // The "delayed-setup-profiles" flag is set on the connect tasks to
 // indicate that doConnect handler should not set security backends up
 // because this will be done later by the setup-profiles task.
-func batchConnectTasks(st *state.State, snapsup *snapstate.SnapSetup, conns map[string]*interfaces.ConnRef, connOpts map[string]*connectOpts) (ts *state.TaskSet, hasInterfaceHooks bool, err error) {
-	setupProfiles := st.NewTask("setup-profiles",
-		fmt.Sprintf(
-			i18n.G("Setup snap %q (%s) security profiles"),
-			snapsup.InstanceName(), snapsup.Revision()))
-	setupProfiles.Set("snap-setup", snapsup)
+//
+// When preseed is true the tasks are split in two sets: the connections
+// that do not need interface hooks can run during preseeding (their
+// security rules have to be part of the preseeded profiles), while the
+// hook-bearing connections must be deferred to first boot because their
+// hooks can change the attributes used to generate the profiles. In
+// that case ts contains the connections that can run during preseeding
+// together with a setup-profiles task for them, and deferredTs contains
+// the hook-bearing connections plus the final setup-profiles task that
+// must run after their hooks. When preseed is false all the tasks are
+// returned in a single set and deferredTs is nil.
+func batchConnectTasks(st *state.State, snapsup *snapstate.SnapSetup, conns map[string]*interfaces.ConnRef, connOpts map[string]*connectOpts, preseed bool) (ts, deferredTs *state.TaskSet, hasInterfaceHooks bool, err error) {
+	newSetupProfiles := func() *state.Task {
+		t := st.NewTask("setup-profiles",
+			fmt.Sprintf(
+				i18n.G("Setup snap %q (%s) security profiles"),
+				snapsup.InstanceName(), snapsup.Revision()))
+		t.Set("snap-setup", snapsup)
+		return t
+	}
 
-	var newConnections []string
+	var setupProfiles, deferredSetupProfiles *state.Task
+	var newConnections, allConnections []string
+
 	ts = state.NewTaskSet()
+	if preseed {
+		deferredTs = state.NewTaskSet()
+	}
+
 	for connID, conn := range conns {
 		var opts connectOpts
 		if providedOpts := connOpts[connID]; providedOpts != nil {
@@ -1626,17 +1653,43 @@ func batchConnectTasks(st *state.State, snapsup *snapstate.SnapSetup, conns map[
 		opts.DelayedSetupProfiles = true
 		connectTs, err := connect(st, conn.PlugRef.Snap, conn.PlugRef.Name, conn.SlotRef.Snap, conn.SlotRef.Name, opts)
 		if err != nil {
-			return nil, false, fmt.Errorf("internal error: auto-connect of %q failed: %s", conn, err)
+			return nil, nil, false, fmt.Errorf("internal error: auto-connect of %q failed: %s", conn, err)
 		}
 
-		if len(connectTs.Tasks()) > 1 {
+		connHasHooks := len(connectTs.Tasks()) > 1
+		if connHasHooks {
 			hasInterfaceHooks = true
 		}
 
 		// setup-profiles needs to wait for the main "connect" task
 		connectTask, _ := connectTs.Edge(ConnectTaskEdge)
 		if connectTask == nil {
-			return nil, false, fmt.Errorf("internal error: no 'connect' task found for %q", conn)
+			return nil, nil, false, fmt.Errorf("internal error: no 'connect' task found for %q", conn)
+		}
+
+		allConnections = append(allConnections, conn.ID())
+
+		if preseed && connHasHooks {
+			// Hook-bearing connections are deferred to first boot,
+			// together with the setup-profiles task that must run
+			// after their hooks.
+			if deferredSetupProfiles == nil {
+				deferredSetupProfiles = newSetupProfiles()
+			}
+			deferredSetupProfiles.WaitFor(connectTask)
+
+			// setup-profiles must be run before the task that marks the end of connect-plug- and connect-slot- hooks
+			afterConnectTask, _ := connectTs.Edge(AfterConnectHooksEdge)
+			if afterConnectTask != nil {
+				afterConnectTask.WaitFor(deferredSetupProfiles)
+			}
+			deferredTs.AddAll(connectTs)
+
+			continue
+		}
+
+		if setupProfiles == nil {
+			setupProfiles = newSetupProfiles()
 		}
 		setupProfiles.WaitFor(connectTask)
 
@@ -1650,17 +1703,36 @@ func batchConnectTasks(st *state.State, snapsup *snapstate.SnapSetup, conns map[
 		newConnections = append(newConnections, conn.ID())
 	}
 
-	if len(ts.Tasks()) > 0 {
-		sort.Strings(newConnections)
-		setupProfiles.Set("new-connections", newConnections)
-	}
-
 	// always inject setupProfiles, we no longer generate profiles prior to making the
 	// snap available on the system, so we should always make sure to do this after
 	// connections, even if none needs to be made.
-	ts.AddTask(setupProfiles)
+	//
+	// When preseeding with interface hooks, the connections that can run
+	// during preseeding may be empty; the final setup-profiles for the
+	// deferred connections is enough in that case.
+	if setupProfiles == nil && (!preseed || !hasInterfaceHooks) {
+		setupProfiles = newSetupProfiles()
+	}
+	if setupProfiles != nil {
+		sort.Strings(newConnections)
+		if len(newConnections) > 0 {
+			setupProfiles.Set("new-connections", newConnections)
+		}
+		ts.AddTask(setupProfiles)
+	}
 
-	return ts, hasInterfaceHooks, nil
+	if deferredSetupProfiles != nil {
+		// The final setup-profiles has to account for every connection in
+		// this batch: the deferred ones are connected by the time it runs
+		// and the others were connected during preseeding.
+		sort.Strings(allConnections)
+		if len(allConnections) > 0 {
+			deferredSetupProfiles.Set("new-connections", allConnections)
+		}
+		deferredTs.AddTask(deferredSetupProfiles)
+	}
+
+	return ts, deferredTs, hasInterfaceHooks, nil
 }
 
 // firstTaskAfterBootWhenPreseeding finds the first task to be run for thisSnap
@@ -1896,20 +1968,18 @@ func (m *InterfaceManager) doAutoConnect(task *state.Task, _ *tomb.Tomb) error {
 			return err
 		}
 	}
-	autots, hasInterfaceHooks, err := batchConnectTasks(st, snapsup, newconns, connOpts)
+	autots, deferredTs, hasInterfaceHooks, err := batchConnectTasks(st, snapsup, newconns, connOpts, m.preseed)
 	if err != nil {
 		return err
 	}
 
-	// If interface hooks are not present then connects can be executed during
-	// preseeding.
-	// Otherwise we will run all connects, their hooks and setup-profiles after
-	// preseeding (on first boot). Note, we may be facing multiple connections
-	// here where only some have hooks; however there is no point in running
-	// those without hooks before mark-preseeded, because only setup-profiles is
-	// performance-critical and it still needs to run after those with hooks.
+	// Connections without interface hooks can be applied during preseeding;
+	// their security rules have to be part of the preseeded profiles so that
+	// the session is confined correctly on first boot. Connections with
+	// interface hooks (and the final setup-profiles that must run after them)
+	// are deferred to first boot, because their hooks can change the
+	// attributes used to generate the profiles.
 	if m.preseed && hasInterfaceHooks {
-		// note, hasInterfaceHooks implies autots != nil, so no extra check
 		for _, t := range st.Tasks() {
 			if t.Kind() == "mark-preseeded" {
 				markPreseeded := t
@@ -1922,14 +1992,30 @@ func (m *InterfaceManager) doAutoConnect(task *state.Task, _ *tomb.Tomb) error {
 				if err != nil {
 					return err
 				}
-				// first task of the snap that normally runs on first boot
-				// needs to wait on connects & interface hooks.
-				firstTaskAfterBoot.WaitAll(autots)
 
-				// connect tasks and interface hooks need to wait for end of preseeding
-				// (they need to run on first boot, not during preseeding).
-				autots.WaitFor(markPreseeded)
-				t.Change().AddAll(autots)
+				// Apply the connections that do not need interface hooks
+				// during preseeding. InjectTasks also makes mark-preseeded
+				// (and the rest of the change) wait for them, so their
+				// profiles are part of the preseeded image.
+				if autots != nil && len(autots.Tasks()) > 0 {
+					snapstate.InjectTasks(task, autots)
+				}
+
+				// The hook-bearing connections and the final
+				// setup-profiles run on first boot, after preseeding.
+				if deferredTs != nil && len(deferredTs.Tasks()) > 0 {
+					// first task of the snap that normally runs on first
+					// boot needs to wait on the deferred connects, their
+					// interface hooks and the final setup-profiles.
+					firstTaskAfterBoot.WaitAll(deferredTs)
+
+					// connect tasks and interface hooks need to wait for
+					// end of preseeding (they need to run on first boot,
+					// not during preseeding).
+					deferredTs.WaitFor(markPreseeded)
+					t.Change().AddAll(deferredTs)
+				}
+
 				task.SetStatus(state.DoneStatus)
 				st.EnsureBefore(0)
 				return nil

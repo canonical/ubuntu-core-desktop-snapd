@@ -59,10 +59,18 @@ var (
 
 func (m *InterfaceManager) selectInterfaceMapper(appSets []*interfaces.SnapAppSet) {
 	for _, set := range appSets {
-		if set.Info().Type() == snap.TypeSnapd {
-			mapper = &CoreSnapdSystemMapper{}
-			break
-		}
+		selectInterfaceMapperForInfo(set.Info())
+	}
+}
+
+// selectInterfaceMapperForInfo selects the mapper that puts implicit
+// slots on the "snapd" snap when that snap is known. The manager selects
+// the mapper from the snaps present at startup, but during preseeding it
+// starts with an empty state and the snapd snap is installed later, so
+// the mapper must also be selected when such a snap is added.
+func selectInterfaceMapperForInfo(info *snap.Info) {
+	if info.Type() == snap.TypeSnapd {
+		mapper = &CoreSnapdSystemMapper{}
 	}
 }
 

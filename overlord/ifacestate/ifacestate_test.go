@@ -598,8 +598,9 @@ func (s *interfaceManagerSuite) TestBatchConnectTasks(c *C) {
 	connOpts := make(map[string]*ifacestate.ConnectOpts)
 
 	// no connections and tasks created (also, no stray tasks in the state)
-	ts, hasInterfaceHooks, err := ifacestate.BatchConnectTasks(s.state, snapsup, conns, connOpts)
+	ts, deferredTs, hasInterfaceHooks, err := ifacestate.BatchConnectTasks(s.state, snapsup, conns, connOpts, false)
 	c.Assert(err, IsNil)
+	c.Check(deferredTs, IsNil)
 	c.Check(ts.Tasks(), HasLen, 1)
 	c.Check(ts.Tasks()[0].Kind(), Equals, "setup-profiles")
 	c.Check(hasInterfaceHooks, Equals, false)
@@ -616,8 +617,9 @@ func (s *interfaceManagerSuite) TestBatchConnectTasks(c *C) {
 	// connOpts for cref1 will default to AutoConnect: true
 	connOpts[cref2.ID()] = &ifacestate.ConnectOpts{AutoConnect: true, ByGadget: true}
 
-	ts, hasInterfaceHooks, err = ifacestate.BatchConnectTasks(s.state, snapsup, conns, connOpts)
+	ts, deferredTs, hasInterfaceHooks, err = ifacestate.BatchConnectTasks(s.state, snapsup, conns, connOpts, false)
 	c.Assert(err, IsNil)
+	c.Check(deferredTs, IsNil)
 	c.Check(ts.Tasks(), HasLen, 9)
 	c.Check(hasInterfaceHooks, Equals, true)
 
@@ -678,12 +680,84 @@ func (s *interfaceManagerSuite) TestBatchConnectTasksNoHooks(c *C) {
 	cref := interfaces.ConnRef{PlugRef: interfaces.PlugRef{Snap: "consumer2", Name: "plug"}, SlotRef: interfaces.SlotRef{Snap: "producer2", Name: "slot"}}
 	conns[cref.ID()] = &cref
 
-	ts, hasInterfaceHooks, err := ifacestate.BatchConnectTasks(s.state, snapsup, conns, connOpts)
+	ts, deferredTs, hasInterfaceHooks, err := ifacestate.BatchConnectTasks(s.state, snapsup, conns, connOpts, false)
 	c.Assert(err, IsNil)
+	c.Check(deferredTs, IsNil)
 	c.Assert(ts.Tasks(), HasLen, 2)
 	c.Check(ts.Tasks()[0].Kind(), Equals, "connect")
 	c.Check(ts.Tasks()[1].Kind(), Equals, "setup-profiles")
 	c.Check(hasInterfaceHooks, Equals, false)
+}
+
+func (s *interfaceManagerSuite) TestBatchConnectTasksPreseedSplit(c *C) {
+	s.mockIfaces(&ifacetest.TestInterface{InterfaceName: "test"}, &ifacetest.TestInterface{InterfaceName: "test2"})
+	s.mockSnap(c, consumerYaml)
+	s.mockSnap(c, consumer2Yaml)
+	s.mockSnap(c, producerYaml)
+	s.mockSnap(c, producer2Yaml)
+	_ = s.manager(c)
+
+	s.state.Lock()
+	defer s.state.Unlock()
+
+	snapsup := &snapstate.SnapSetup{SideInfo: &snap.SideInfo{RealName: "snap"}}
+	conns := make(map[string]*interfaces.ConnRef)
+	connOpts := make(map[string]*ifacestate.ConnectOpts)
+
+	// One connection with interface hooks (consumer/producer) and one
+	// without (consumer2/producer2).
+	hookCref := interfaces.ConnRef{PlugRef: interfaces.PlugRef{Snap: "consumer", Name: "plug"}, SlotRef: interfaces.SlotRef{Snap: "producer", Name: "slot"}}
+	noHookCref := interfaces.ConnRef{PlugRef: interfaces.PlugRef{Snap: "consumer2", Name: "plug"}, SlotRef: interfaces.SlotRef{Snap: "producer2", Name: "slot"}}
+	conns[hookCref.ID()] = &hookCref
+	conns[noHookCref.ID()] = &noHookCref
+
+	ts, deferredTs, hasInterfaceHooks, err := ifacestate.BatchConnectTasks(s.state, snapsup, conns, connOpts, true)
+	c.Assert(err, IsNil)
+	c.Check(hasInterfaceHooks, Equals, true)
+	c.Assert(deferredTs, NotNil)
+
+	// The preseeding set has only the hook-free connect and its
+	// setup-profiles.
+	c.Assert(ts.Tasks(), HasLen, 2)
+	c.Check(ts.Tasks()[0].Kind(), Equals, "connect")
+	c.Check(ts.Tasks()[1].Kind(), Equals, "setup-profiles")
+	preseedSetup := ts.Tasks()[1]
+	var preseedConns []string
+	c.Assert(preseedSetup.Get("new-connections", &preseedConns), IsNil)
+	c.Check(preseedConns, DeepEquals, []string{noHookCref.ID()})
+
+	// The deferred set has the hook-bearing connect, its hooks and the
+	// final setup-profiles.
+	c.Assert(deferredTs.Tasks(), HasLen, 6)
+	deferredSetup := deferredTs.Tasks()[len(deferredTs.Tasks())-1]
+	c.Assert(deferredSetup.Kind(), Equals, "setup-profiles")
+	var deferredConns []string
+	c.Assert(deferredSetup.Get("new-connections", &deferredConns), IsNil)
+	c.Check(deferredConns, testutil.DeepUnsortedMatches, []string{hookCref.ID(), noHookCref.ID()})
+
+	// The deferred setup-profiles waits for the hook-bearing connect task.
+	wt := deferredSetup.WaitTasks()
+	c.Assert(wt, HasLen, 1)
+	c.Check(wt[0].Kind(), Equals, "connect")
+	var plugRef interfaces.PlugRef
+	c.Assert(wt[0].Get("plug", &plugRef), IsNil)
+	c.Check(plugRef.Snap, Equals, "consumer")
+
+	// The connect-slot/connect-plug hooks wait for the deferred
+	// setup-profiles: only the last hook of the connection is wired to it
+	// directly, the others wait in the hook chain.
+	var hookWaits int
+	for _, t := range deferredTs.Tasks() {
+		if t.Kind() != "run-hook" {
+			continue
+		}
+		for _, w := range t.WaitTasks() {
+			if w == deferredSetup {
+				hookWaits++
+			}
+		}
+	}
+	c.Check(hookWaits, Equals, 1)
 }
 
 type interfaceHooksTestData struct {
@@ -7455,6 +7529,31 @@ type: snapd
 	})
 }
 
+func (s *interfaceManagerSuite) TestSystemMapperSelectedWhenSnapdIsInstalledAfterManagerStart(c *C) {
+	// The default mapper puts implicit slots on "core".
+	restore := ifacestate.MockSnapMapper(&ifacestate.CoreCoreSystemMapper{})
+	defer restore()
+
+	// Start the manager before the snapd snap exists, as happens during
+	// preseeding.
+	s.MockModel(c, nil)
+	_ = s.manager(c)
+	c.Check(ifacestate.SystemSnapName(), Equals, "core")
+
+	s.mockSnapd(c)
+
+	si := &snap.SideInfo{RealName: "snapd", Revision: snap.R(1)}
+	change := s.addSetupSnapSecurityChange(c, &snapstate.SnapSetup{SideInfo: si})
+
+	s.settle(c)
+
+	s.state.Lock()
+	defer s.state.Unlock()
+	c.Assert(change.Status(), Equals, state.DoneStatus)
+	// Adding the snapd snap must have selected the snapd system mapper.
+	c.Check(ifacestate.SystemSnapName(), Equals, "snapd")
+}
+
 func makeAutoConnectChange(st *state.State, plugSnap, plug, slotSnap, slot string, delayedSetupProfiles bool) *state.Change {
 	chg := st.NewChange("connect...", "...")
 
@@ -11151,6 +11250,149 @@ func (s *interfaceManagerSuite) TestPreseedAutoConnectWithInterfaceHooks(c *C) {
 	c.Check(hookCount, Equals, 5)
 	c.Check(connectCount, Equals, 1)
 	c.Check(installHook, Equals, 1)
+}
+
+func (s *interfaceManagerSuite) TestPreseedAutoConnectWithMixedHooks(c *C) {
+	restore := snapdenv.MockPreseeding(true)
+	defer restore()
+
+	s.MockModel(c, nil)
+	// A snap with one plug whose connection has interface hooks and one
+	// whose connection does not.
+	const mixedConsumerYaml = `
+name: consumer
+version: 1
+plugs:
+ plug:
+  interface: test
+ otherplug:
+  interface: test2
+hooks:
+ prepare-plug-plug:
+ unprepare-plug-plug:
+ connect-plug-plug:
+ disconnect-plug-plug:
+`
+	const producer3Yaml = `
+name: producer3
+version: 1
+slots:
+ slot:
+  interface: test2
+`
+	// Only connect plug->producer (both have hooks) and
+	// otherplug->producer3 (neither has hooks).
+	autoconnect := func(plug *snap.PlugInfo, slot *snap.SlotInfo) bool {
+		switch plug.Name {
+		case "plug":
+			return slot.Snap.InstanceName() == "producer"
+		case "otherplug":
+			return slot.Snap.InstanceName() == "producer3"
+		}
+		return false
+	}
+	s.mockIfaces(&ifacetest.TestInterface{InterfaceName: "test", AutoConnectCallback: autoconnect},
+		&ifacetest.TestInterface{InterfaceName: "test2", AutoConnectCallback: autoconnect})
+
+	snapInfo := s.mockSnap(c, mixedConsumerYaml)
+	s.mockSnap(c, producerYaml)
+	s.mockSnap(c, producer3Yaml)
+
+	// Initialize the manager. This registers the OS snap.
+	_ = s.manager(c)
+
+	snapsup := &snapstate.SnapSetup{
+		SideInfo: &snap.SideInfo{
+			RealName: snapInfo.SnapName(),
+			Revision: snapInfo.Revision,
+		},
+	}
+
+	st := s.state
+	st.Lock()
+	change := st.NewChange("test", "")
+	autoconnectTask := st.NewTask("auto-connect", "")
+	autoconnectTask.Set("snap-setup", snapsup)
+	change.AddTask(autoconnectTask)
+	markPreseededTask := st.NewTask("mark-preseeded", "")
+	markPreseededTask.WaitFor(autoconnectTask)
+	change.AddTask(markPreseededTask)
+	installHook := st.NewTask("run-hook", "")
+	hsup := &hookstate.HookSetup{
+		Snap: snapInfo.InstanceName(),
+		Hook: "install",
+	}
+	installHook.Set("hook-setup", hsup)
+	installHook.WaitFor(markPreseededTask)
+	change.AddTask(installHook)
+	st.Unlock()
+
+	s.settle(c)
+	st.Lock()
+	defer st.Unlock()
+
+	c.Check(change.Status(), Equals, state.DoStatus)
+	c.Check(autoconnectTask.Status(), Equals, state.DoneStatus)
+	c.Check(markPreseededTask.Status(), Equals, state.DoStatus)
+
+	// Collect the setup-profiles tasks and the connects by plug name.
+	var preseedSetup, deferredSetup *state.Task
+	var noHookConnect, hookConnect *state.Task
+	for _, t := range change.Tasks() {
+		switch t.Kind() {
+		case "setup-profiles":
+			if ifacestate.InSameChangeWaitChain(markPreseededTask, t) {
+				deferredSetup = t
+			} else {
+				preseedSetup = t
+			}
+		case "connect":
+			var plugRef interfaces.PlugRef
+			c.Assert(t.Get("plug", &plugRef), IsNil)
+			switch plugRef.Name {
+			case "plug":
+				hookConnect = t
+			case "otherplug":
+				noHookConnect = t
+			}
+		}
+	}
+	c.Assert(preseedSetup, NotNil)
+	c.Assert(deferredSetup, NotNil)
+	c.Assert(noHookConnect, NotNil)
+	c.Assert(hookConnect, NotNil)
+
+	// The hook-free connection and its setup-profiles run before
+	// mark-preseeded so their rules are in the preseeded profiles.
+	c.Check(ifacestate.InSameChangeWaitChain(autoconnectTask, noHookConnect), Equals, true)
+	c.Check(ifacestate.InSameChangeWaitChain(autoconnectTask, preseedSetup), Equals, true)
+	c.Check(ifacestate.InSameChangeWaitChain(markPreseededTask, noHookConnect), Equals, false)
+	c.Check(ifacestate.InSameChangeWaitChain(markPreseededTask, preseedSetup), Equals, false)
+	c.Check(ifacestate.InSameChangeWaitChain(noHookConnect, preseedSetup), Equals, true)
+
+	// mark-preseeded waits for the preseed-time setup-profiles.
+	var waitsForPreseedSetup bool
+	for _, w := range markPreseededTask.WaitTasks() {
+		if w == preseedSetup {
+			waitsForPreseedSetup = true
+		}
+	}
+	c.Check(waitsForPreseedSetup, Equals, true)
+
+	// The hook-bearing connection and the final setup-profiles are
+	// deferred to first boot.
+	c.Check(ifacestate.InSameChangeWaitChain(markPreseededTask, hookConnect), Equals, true)
+	c.Check(ifacestate.InSameChangeWaitChain(markPreseededTask, deferredSetup), Equals, true)
+
+	// The install hook (the first task after boot) waits for the final
+	// setup-profiles.
+	var installWaitsForDeferredSetup bool
+	for _, w := range installHook.WaitTasks() {
+		if w == deferredSetup {
+			installWaitsForDeferredSetup = true
+		}
+	}
+	c.Check(installWaitsForDeferredSetup, Equals, true)
 }
 
 func (s *interfaceManagerSuite) TestPreseedAutoConnectInternalErrorOnMarkPreseededState(c *C) {
