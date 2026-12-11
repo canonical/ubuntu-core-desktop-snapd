@@ -84,6 +84,14 @@ func (s *desktopLaunchSuite) TestConnectedPlugSnippet(c *C) {
 	c.Assert(apparmorSpec.SnippetForTag("snap.other.app"), testutil.Contains, `Can identify and launch other snaps.`)
 	c.Assert(apparmorSpec.SnippetForTag("snap.other.app"), testutil.Contains, `member={OpenDesktopEntry,OpenDesktopEntry2}`)
 	c.Assert(apparmorSpec.SnippetForTag("snap.other.app"), testutil.Contains, `peer=(label=unconfined),`)
+	// "snap run" must be able to compute the system key under the
+	// caller's profile, including running snap-seccomp with its
+	// libseccomp from the snapd snap's lib directory.
+	c.Assert(apparmorSpec.SnippetForTag("snap.other.app"), testutil.Contains, `/proc/sys/kernel/seccomp/actions_avail r,`)
+	c.Assert(apparmorSpec.SnippetForTag("snap.other.app"), testutil.Contains, `/snap/snapd/*/usr/lib/snapd/snap-seccomp ixr,`)
+	c.Assert(apparmorSpec.SnippetForTag("snap.other.app"), testutil.Contains, `/snap/snapd/*{,/usr}/lib/lib*.so* mr,`)
+	c.Assert(apparmorSpec.SnippetForTag("snap.other.app"), testutil.Contains, `/sys/fs/cgroup/cgroup.controllers r,`)
+	c.Assert(apparmorSpec.SnippetForTag("snap.other.app"), testutil.Contains, `/sys/kernel/security/apparmor/features/** r,`)
 }
 
 func (s *desktopLaunchSuite) TestInterfaces(c *C) {

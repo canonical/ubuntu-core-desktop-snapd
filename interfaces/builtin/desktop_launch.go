@@ -94,6 +94,18 @@ const desktopLaunchConnectedPlugAppArmor = `
 /proc/sys/kernel/seccomp/actions_avail r,
 /snap/snapd/*/usr/lib/snapd/snap-seccomp ixr,
 
+# snap-seccomp resolves libseccomp from the snapd snap's own lib
+# directory (via LD_LIBRARY_PATH), which is outside the multiarch
+# directory allowed above. Without this the dynamic loader cannot mmap
+# libseccomp and snap-seccomp fails to start even though the exec is
+# allowed.
+/snap/snapd/*{,/usr}/lib/lib*.so* mr,
+
+# The system key also covers the cgroup version and the AppArmor
+# features, which "snap run" reads under this profile.
+/sys/fs/cgroup/cgroup.controllers r,
+/sys/kernel/security/apparmor/features/** r,
+
 # "snap run" also reads the target snap's sequence file (dir options,
 # e.g. whether it's classic/using hidden snap dirs) before exec'ing
 # snap-confine, again still under the caller's profile.
