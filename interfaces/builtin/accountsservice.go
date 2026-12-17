@@ -140,17 +140,22 @@ dbus (send)
 # unprivileged users (since /etc/passwd, /etc/group, etc are all
 # read-only). The daemon edits these files directly (its user-creation
 # and shell/account-type changes are compiled-in extrausers writes), and
-# the helpers below also maintain them.
+# the helpers below also maintain them. With --extrausers the shadow
+# helpers keep passwd, shadow, group, gshadow, subuid and subgid plus
+# their per-database lock/temp/backup files here, so the recursive rule
+# covers all of them (no /etc/.pwd.lock is used for those writes).
 /var/lib/extrausers/ r,
 /var/lib/extrausers/** rwkl,
 
 # Helper binaries the daemon execs. All are host-path binaries from the
-# base: adduser (perl, configured USE_EXTRAUSERS) creates accounts,
-# userdel removes them, usermod edits GECOS and account type, chpasswd
-# -e sets passwords into extrausers, passwd and chage cover the
-# password-mode and expiry operations.
+# base: adduser (perl, configured USE_EXTRAUSERS) creates accounts and
+# invokes the shadow groupadd/useradd helpers (and groupdel/userdel when
+# rolling back a partial add), userdel removes them, usermod edits GECOS
+# and account type, chpasswd -e sets passwords into extrausers, passwd
+# and chage cover the password-mode and expiry operations.
 /{,usr/}sbin/adduser ixr,
-/{,usr/}sbin/user{del,mod} ixr,
+/{,usr/}sbin/group{add,del} ixr,
+/{,usr/}sbin/user{add,del,mod} ixr,
 /{,usr/}sbin/chpasswd ixr,
 /{,usr/}bin/passwd ixr,
 /{,usr/}bin/chage ixr,
@@ -162,6 +167,8 @@ dbus (send)
 # adduser takes a lock file here (a plain file, not a directory)
 /run/adduser rwk,
 /run/adduser/{,**} rwk,
+# adduser copies the skeleton files into the new user's home
+/etc/skel/{,**} r,
 
 # Needed by the shadow helpers
 /etc/login.defs r,

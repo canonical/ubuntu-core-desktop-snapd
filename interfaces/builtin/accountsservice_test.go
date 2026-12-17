@@ -160,7 +160,10 @@ func (s *AccountsserviceInterfaceSuite) TestAppArmorSpec(c *C) {
 	c.Assert(spec.SnippetForTag("snap.producer.app"), testutil.Contains, "dbus (receive)\n    bus=system\n    path=/org/freedesktop/Accounts{,/User[0-9]*}\n    interface=org.freedesktop.Accounts{,.User},")
 	// the helpers and databases
 	c.Assert(spec.SnippetForTag("snap.producer.app"), testutil.Contains, `/{,usr/}sbin/adduser ixr,`)
+	c.Assert(spec.SnippetForTag("snap.producer.app"), testutil.Contains, `/{,usr/}sbin/group{add,del} ixr,`)
+	c.Assert(spec.SnippetForTag("snap.producer.app"), testutil.Contains, `/{,usr/}sbin/user{add,del,mod} ixr,`)
 	c.Assert(spec.SnippetForTag("snap.producer.app"), testutil.Contains, `/{,usr/}bin/perl ixr,`)
+	c.Assert(spec.SnippetForTag("snap.producer.app"), testutil.Contains, `/etc/skel/{,**} r,`)
 	c.Assert(spec.SnippetForTag("snap.producer.app"), testutil.Contains, `/var/lib/AccountsService/** rwkl,`)
 }
 
