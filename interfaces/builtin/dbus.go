@@ -334,6 +334,12 @@ dbus (receive, send)
     path=###DBUS_PATH###
     interface=org.freedesktop.DBus.Properties
     peer=(label=snap.distrobox.toolboxd),
+dbus (receive, send)
+    bus=session
+    path=###DBUS_PATH###
+    interface=org.freedesktop.DBus.Introspectable
+    member=Introspect
+    peer=(label=snap.distrobox.toolboxd),
 `
 
 const dbusSessionProxyReceiverLegacyScreenSaverAppArmor = `
@@ -347,6 +353,12 @@ dbus (receive, send)
     bus=session
     path=/ScreenSaver
     interface=org.freedesktop.DBus.Properties
+    peer=(label=snap.distrobox.toolboxd),
+dbus (receive, send)
+    bus=session
+    path=/ScreenSaver
+    interface=org.freedesktop.DBus.Introspectable
+    member=Introspect
     peer=(label=snap.distrobox.toolboxd),
 `
 
@@ -362,6 +374,12 @@ dbus (receive, send)
     bus=session
     path=/StatusNotifierWatcher
     interface=org.freedesktop.DBus.Properties
+    peer=(label=snap.distrobox.toolboxd),
+dbus (receive, send)
+    bus=session
+    path=/StatusNotifierWatcher
+    interface=org.freedesktop.DBus.Introspectable
+    member=Introspect
     peer=(label=snap.distrobox.toolboxd),
 `
 

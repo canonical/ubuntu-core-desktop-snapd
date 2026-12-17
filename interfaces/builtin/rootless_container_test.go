@@ -126,8 +126,9 @@ func (s *RootlessContainerInterfaceSuite) TestAppArmorSpec(c *C) {
 		"/etc/login.defs r,\n",
 		"/var/lib/snapd/hostfs/usr/bin/newuidmap ixr,\n",
 		"/var/lib/snapd/hostfs/usr/bin/newgidmap ixr,\n",
-		// Podman rootless re-exec.
+		// Podman rootless re-exec and crun PTY exec.
 		"/usr/bin/podman ixr,\n",
+		"/dev/pts/ptmx rw,\n",
 		// Parent profile namespaces/identity (non-owner for keep-id).
 		"@{PROC}/[0-9]*/{uid_map,gid_map,setgroups} rw,\n",
 		"@{PROC}/@{pid}/task/@{tid}/mountinfo r,\n",
@@ -244,6 +245,16 @@ func (s *RootlessContainerInterfaceSuite) TestAppArmorSpec(c *C) {
 	parent := snippet[:strings.Index(snippet, "profile container")]
 	for _, generic := range []string{"\nmount,\n", "\numount,\n", "\npivot_root,\n"} {
 		c.Assert(parent, Not(testutil.Contains), generic)
+	}
+	c.Assert(parent, testutil.Contains, "/dev/pts/ptmx rw,\n")
+	// The child profile inherits file access for /dev/pts/ptmx from its
+	// broad file rule, but nested user namespaces stay explicitly absent.
+	child := snippet[strings.Index(snippet, "profile container"):]
+	for _, line := range strings.Split(child, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "userns") {
+			c.Fatalf("unexpected child userns rule: %s", line)
+		}
 	}
 	// C1 owner rules on mapped-uid runtime proc access were replaced by
 	// path-scoped non-owner rules; the container cgroup path likewise.

@@ -147,6 +147,14 @@ func (s *DesktopInterfaceSuite) TestAppArmorSpec(c *C) {
 		"dbus (receive, send)\n    bus=session\n    path=/StatusNotifierWatcher\n    interface=org.kde.StatusNotifierWatcher\n    peer=(label=snap.distrobox.toolboxd),\n")
 	c.Check(spec.SnippetForTag("snap.provider.app"), testutil.Contains,
 		"dbus (receive, send)\n    bus=session\n    path={/org/gnome/ScreenSaver,/ScreenSaver}\n    interface=org.gnome.ScreenSaver\n    peer=(label=snap.distrobox.toolboxd),\n")
+	c.Check(spec.SnippetForTag("snap.provider.app"), testutil.Contains,
+		"dbus (receive, send)\n    bus=session\n    path=/org/freedesktop/Notifications\n    interface=org.freedesktop.DBus.Introspectable\n    member=Introspect\n    peer=(label=\"{unconfined,snap.distrobox.toolboxd}\"),\n")
+	c.Check(spec.SnippetForTag("snap.provider.app"), testutil.Contains,
+		"dbus (receive, send)\n    bus=session\n    path=/StatusNotifierWatcher\n    interface=org.freedesktop.DBus.Introspectable\n    member=Introspect\n    peer=(label=snap.distrobox.toolboxd),\n")
+	c.Check(spec.SnippetForTag("snap.provider.app"), testutil.Contains,
+		"dbus (send, receive)\n    bus=session\n    interface=org.gtk.Actions\n    member=DescribeAll\n    peer=(label=snap.distrobox.toolboxd),\n")
+	c.Check(spec.SnippetForTag("snap.provider.app"), testutil.Contains,
+		"dbus (send, receive)\n    bus=session\n    interface=org.freedesktop.DBus.Properties\n    member={Get,GetAll}\n    peer=(label=snap.distrobox.toolboxd),\n")
 	c.Assert(spec.AddConnectedSlot(s.iface, s.plug, s.appSlot), IsNil)
 	c.Check(spec.SnippetForTag("snap.provider.app"), testutil.Contains,
 		"interface=org.freedesktop.portal.*\n    path=/org/freedesktop/portal/{desktop,documents}{,/**}\n    peer=(label=\"snap.consumer.app\"),\n")

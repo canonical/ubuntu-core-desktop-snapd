@@ -91,6 +91,9 @@ capability kill,
 ` + userNSConnectedPlugUidmapAppArmor + `
 # rootless podman re-execs /usr/bin/podman to set up the user namespace
 /usr/bin/podman ixr,
+# Podman/crun PTY exec opens the pts multiplexer from the runtime app
+# profile, before entering the container child profile.
+/dev/pts/ptmx rw,
 ptrace (trace,read) peer=snap.@{SNAP_INSTANCE_NAME}.*//container,
 signal peer=snap.@{SNAP_INSTANCE_NAME}.*//container,
 mount fstype=overlay,tmpfs,proc,sysfs,devpts,mqueue,cgroup2 -> @{HOME}/snap/@{SNAP_INSTANCE_NAME}/**,
@@ -137,6 +140,9 @@ change_profile -> snap.@{SNAP_INSTANCE_NAME}.*//container,
     # the child runs in a rootless userns and already has broad
     # file/network/capability/umount, with mount confined to its mount ns.
     mount,
+    # Nested user-namespace creation is intentionally not granted in the
+    # child profile; browser sandboxing in containers stays an explicit
+    # policy decision.
     signal (receive) peer=snap.@{SNAP_INSTANCE_NAME}.*,
     ptrace (trace,read) peer=snap.@{SNAP_INSTANCE_NAME}.*,
     ptrace (trace,read) peer=snap.@{SNAP_INSTANCE_NAME}.*//container,

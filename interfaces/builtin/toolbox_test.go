@@ -136,10 +136,17 @@ func (s *ToolboxInterfaceSuite) TestUsedSecuritySystems(c *C) {
 		"peer=(name=org.freedesktop.DBus, label=unconfined),\n",
 		"path=/org/freedesktop/Notifications\n    interface=org.freedesktop.Notifications\n    peer=(label=\"{snap.ubuntu-desktop-session.gnome-shell-notifications,snap.ubuntu-desktop-session.gnome-shell}\"),\n",
 		"path=/org/freedesktop/Notifications\n    interface=org.freedesktop.DBus.Properties\n    peer=(label=\"{snap.ubuntu-desktop-session.gnome-shell-notifications,snap.ubuntu-desktop-session.gnome-shell}\"),\n",
+		"path=/org/freedesktop/Notifications\n    interface=org.freedesktop.DBus.Introspectable\n    member=Introspect\n    peer=(label=\"{snap.ubuntu-desktop-session.gnome-shell-notifications,snap.ubuntu-desktop-session.gnome-shell}\"),\n",
 		"path={/org/freedesktop/ScreenSaver,/ScreenSaver}\n    interface=org.freedesktop.ScreenSaver\n    peer=(label=snap.ubuntu-desktop-session.gsd-screensaver-proxy),\n",
+		"path={/org/freedesktop/ScreenSaver,/ScreenSaver}\n    interface=org.freedesktop.DBus.Introspectable\n    member=Introspect\n    peer=(label=snap.ubuntu-desktop-session.gsd-screensaver-proxy),\n",
 		"path={/org/gnome/ScreenSaver,/ScreenSaver}\n    interface=org.gnome.ScreenSaver\n    peer=(label=\"{snap.ubuntu-desktop-session.gnome-shell-screensaver,snap.ubuntu-desktop-session.gnome-shell}\"),\n",
+		"path={/org/gnome/ScreenSaver,/ScreenSaver}\n    interface=org.freedesktop.DBus.Introspectable\n    member=Introspect\n    peer=(label=\"{snap.ubuntu-desktop-session.gnome-shell-screensaver,snap.ubuntu-desktop-session.gnome-shell}\"),\n",
 		"path=/StatusNotifierWatcher\n    interface=org.kde.StatusNotifierWatcher\n    member=RegisterStatusNotifierItem\n    peer=(label=snap.ubuntu-desktop-session.gnome-shell),\n",
+		"path=/StatusNotifierWatcher\n    interface=org.freedesktop.DBus.Introspectable\n    member=Introspect\n    peer=(label=snap.ubuntu-desktop-session.gnome-shell),\n",
 		"path=/org/mpris/MediaPlayer2\n    interface=\"org.mpris.MediaPlayer2{,.*}\"\n    peer=(label=unconfined),\n",
+		"path=/org/mpris/MediaPlayer2\n    interface=org.freedesktop.DBus.Introspectable\n    member=Introspect\n    peer=(label=unconfined),\n",
+		"interface=org.gtk.Actions\n    member=DescribeAll\n    peer=(label=snap.ubuntu-desktop-session.gnome-shell),\n",
+		"interface=org.freedesktop.DBus.Properties\n    member={Get,GetAll}\n    peer=(label=snap.ubuntu-desktop-session.gnome-shell),\n",
 		"unix (accept, send, receive) type=stream peer=(label=snap.@SNAP_INSTANCE_NAME.*//container),\n",
 	} {
 		c.Assert(proxySnippet, testutil.Contains, line, Commentf("missing permanent slot rule: %q", line))

@@ -570,6 +570,14 @@ dbus (send)
     member={ActionInvoked,NotificationClosed,NotificationReplied,ActivationToken}
     peer=(label="{unconfined,snap.distrobox.toolboxd}"),
 
+# Allow introspection of the notification server by the filtered proxy.
+dbus (receive, send)
+    bus=session
+    path=/org/freedesktop/Notifications
+    interface=org.freedesktop.DBus.Introspectable
+    member=Introspect
+    peer=(label="{unconfined,snap.distrobox.toolboxd}"),
+
 # Able to provide GTK notifications
 dbus (receive)
     bus=session
@@ -593,6 +601,12 @@ dbus (receive, send)
     peer=(label=snap.distrobox.toolboxd),
 dbus (receive, send)
     bus=session
+    path=/StatusNotifierWatcher
+    interface=org.freedesktop.DBus.Introspectable
+    member=Introspect
+    peer=(label=snap.distrobox.toolboxd),
+dbus (receive, send)
+    bus=session
     path={/org/gnome/ScreenSaver,/ScreenSaver}
     interface=org.gnome.ScreenSaver
     peer=(label=snap.distrobox.toolboxd),
@@ -600,6 +614,25 @@ dbus (receive, send)
     bus=session
     path={/org/gnome/ScreenSaver,/ScreenSaver}
     interface=org.freedesktop.DBus.Properties
+    peer=(label=snap.distrobox.toolboxd),
+dbus (receive, send)
+    bus=session
+    path={/org/gnome/ScreenSaver,/ScreenSaver}
+    interface=org.freedesktop.DBus.Introspectable
+    member=Introspect
+    peer=(label=snap.distrobox.toolboxd),
+
+# Allow the shell to query action objects and properties of container
+# apps exposed through the filtered proxy (app menu/status integration).
+dbus (send, receive)
+    bus=session
+    interface=org.gtk.Actions
+    member=DescribeAll
+    peer=(label=snap.distrobox.toolboxd),
+dbus (send, receive)
+    bus=session
+    interface=org.freedesktop.DBus.Properties
+    member={Get,GetAll}
     peer=(label=snap.distrobox.toolboxd),
 
 # Allow registering session with GDM, necessary for screen locking

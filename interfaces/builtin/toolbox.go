@@ -119,6 +119,12 @@ dbus (send, receive)
     path=/org/freedesktop/Notifications
     interface=org.freedesktop.DBus.Properties
     peer=(label="{snap.ubuntu-desktop-session.gnome-shell-notifications,snap.ubuntu-desktop-session.gnome-shell}"),
+dbus (send, receive)
+    bus=session
+    path=/org/freedesktop/Notifications
+    interface=org.freedesktop.DBus.Introspectable
+    member=Introspect
+    peer=(label="{snap.ubuntu-desktop-session.gnome-shell-notifications,snap.ubuntu-desktop-session.gnome-shell}"),
 
 # ScreenSaver: the freedesktop proxy (gsd-screensaver-proxy) and the
 # GNOME screen saver service (gnome-shell-screensaver or shell fallback).
@@ -134,6 +140,12 @@ dbus (send, receive)
     peer=(label=snap.ubuntu-desktop-session.gsd-screensaver-proxy),
 dbus (send, receive)
     bus=session
+    path={/org/freedesktop/ScreenSaver,/ScreenSaver}
+    interface=org.freedesktop.DBus.Introspectable
+    member=Introspect
+    peer=(label=snap.ubuntu-desktop-session.gsd-screensaver-proxy),
+dbus (send, receive)
+    bus=session
     path={/org/gnome/ScreenSaver,/ScreenSaver}
     interface=org.gnome.ScreenSaver
     peer=(label="{snap.ubuntu-desktop-session.gnome-shell-screensaver,snap.ubuntu-desktop-session.gnome-shell}"),
@@ -141,6 +153,12 @@ dbus (send, receive)
     bus=session
     path={/org/gnome/ScreenSaver,/ScreenSaver}
     interface=org.freedesktop.DBus.Properties
+    peer=(label="{snap.ubuntu-desktop-session.gnome-shell-screensaver,snap.ubuntu-desktop-session.gnome-shell}"),
+dbus (send, receive)
+    bus=session
+    path={/org/gnome/ScreenSaver,/ScreenSaver}
+    interface=org.freedesktop.DBus.Introspectable
+    member=Introspect
     peer=(label="{snap.ubuntu-desktop-session.gnome-shell-screensaver,snap.ubuntu-desktop-session.gnome-shell}"),
 
 # StatusNotifierWatcher registration (Ubuntu AppIndicators extension in
@@ -161,6 +179,12 @@ dbus (send, receive)
     path=/StatusNotifierWatcher
     interface=org.freedesktop.DBus.Properties
     peer=(label=snap.ubuntu-desktop-session.gnome-shell),
+dbus (send, receive)
+    bus=session
+    path=/StatusNotifierWatcher
+    interface=org.freedesktop.DBus.Introspectable
+    member=Introspect
+    peer=(label=snap.ubuntu-desktop-session.gnome-shell),
 
 # MPRIS: only the standard player object and only unconfined players.
 dbus (send, receive)
@@ -173,6 +197,25 @@ dbus (send, receive)
     path=/org/mpris/MediaPlayer2
     interface=org.freedesktop.DBus.Properties
     peer=(label=unconfined),
+dbus (send, receive)
+    bus=session
+    path=/org/mpris/MediaPlayer2
+    interface=org.freedesktop.DBus.Introspectable
+    member=Introspect
+    peer=(label=unconfined),
+
+# Accept shell action/property queries for container app action objects
+# exposed through the proxy (app menu/status integration).
+dbus (receive, send)
+    bus=session
+    interface=org.gtk.Actions
+    member=DescribeAll
+    peer=(label=snap.ubuntu-desktop-session.gnome-shell),
+dbus (receive, send)
+    bus=session
+    interface=org.freedesktop.DBus.Properties
+    member={Get,GetAll}
+    peer=(label=snap.ubuntu-desktop-session.gnome-shell),
 
 # Accept filtered D-Bus proxy clients from this snap's container child
 # profiles (snap.<instance>.<app>//container).

@@ -421,19 +421,23 @@ slots:
 	notifications := snippetFor("notifications")
 	c.Assert(notifications, testutil.Contains, "dbus (receive, send)\n    bus=session\n    path=\"/org/freedesktop/Notifications{,/**}\"\n    interface=\"org.freedesktop.Notifications{,.*}\"\n    peer=(label=snap.distrobox.toolboxd),\n")
 	c.Assert(notifications, testutil.Contains, "dbus (receive, send)\n    bus=session\n    path=\"/org/freedesktop/Notifications{,/**}\"\n    interface=org.freedesktop.DBus.Properties\n    peer=(label=snap.distrobox.toolboxd),\n")
+	c.Assert(notifications, testutil.Contains, "dbus (receive, send)\n    bus=session\n    path=\"/org/freedesktop/Notifications{,/**}\"\n    interface=org.freedesktop.DBus.Introspectable\n    member=Introspect\n    peer=(label=snap.distrobox.toolboxd),\n")
 
 	gnomeScreenSaver := snippetFor("gnome-screensaver")
 	c.Assert(gnomeScreenSaver, testutil.Contains, "path=\"/org/gnome/ScreenSaver{,/**}\"\n    interface=\"org.gnome.ScreenSaver{,.*}\"\n    peer=(label=snap.distrobox.toolboxd),\n")
 	c.Assert(gnomeScreenSaver, testutil.Contains, "path=\"/org/gnome/ScreenSaver{,/**}\"\n    interface=org.freedesktop.DBus.Properties\n    peer=(label=snap.distrobox.toolboxd),\n")
+	c.Assert(gnomeScreenSaver, testutil.Contains, "path=\"/org/gnome/ScreenSaver{,/**}\"\n    interface=org.freedesktop.DBus.Introspectable\n    member=Introspect\n    peer=(label=snap.distrobox.toolboxd),\n")
 
 	freedesktopScreenSaver := snippetFor("freedesktop-screensaver")
 	c.Assert(freedesktopScreenSaver, testutil.Contains, "path=\"/org/freedesktop/ScreenSaver{,/**}\"\n    interface=\"org.freedesktop.ScreenSaver{,.*}\"\n    peer=(label=snap.distrobox.toolboxd),\n")
 	c.Assert(freedesktopScreenSaver, testutil.Contains, "dbus (receive, send)\n    bus=session\n    path=/ScreenSaver\n    interface=org.freedesktop.ScreenSaver\n    peer=(label=snap.distrobox.toolboxd),\n")
 	c.Assert(freedesktopScreenSaver, testutil.Contains, "dbus (receive, send)\n    bus=session\n    path=/ScreenSaver\n    interface=org.freedesktop.DBus.Properties\n    peer=(label=snap.distrobox.toolboxd),\n")
+	c.Assert(freedesktopScreenSaver, testutil.Contains, "dbus (receive, send)\n    bus=session\n    path=/ScreenSaver\n    interface=org.freedesktop.DBus.Introspectable\n    member=Introspect\n    peer=(label=snap.distrobox.toolboxd),\n")
 
 	statusNotifier := snippetFor("status-notifier")
 	c.Assert(statusNotifier, testutil.Contains, "dbus (receive, send)\n    bus=session\n    path=/StatusNotifierWatcher\n    interface=org.kde.StatusNotifierWatcher\n    peer=(label=snap.distrobox.toolboxd),\n")
 	c.Assert(statusNotifier, testutil.Contains, "dbus (receive, send)\n    bus=session\n    path=/StatusNotifierWatcher\n    interface=org.freedesktop.DBus.Properties\n    peer=(label=snap.distrobox.toolboxd),\n")
+	c.Assert(statusNotifier, testutil.Contains, "dbus (receive, send)\n    bus=session\n    path=/StatusNotifierWatcher\n    interface=org.freedesktop.DBus.Introspectable\n    member=Introspect\n    peer=(label=snap.distrobox.toolboxd),\n")
 
 	// The receiver rule is session-bus only and limited to allowlisted
 	// services.
