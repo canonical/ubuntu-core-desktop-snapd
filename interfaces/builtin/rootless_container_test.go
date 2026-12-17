@@ -140,6 +140,7 @@ func (s *RootlessContainerInterfaceSuite) TestAppArmorSpec(c *C) {
 		"capability setgid,\n",
 		"capability dac_override,\n",
 		"capability sys_ptrace,\n",
+		"capability sys_nice,\n",
 		"capability net_admin,\n",
 		"capability chown,\n",
 		"capability fowner,\n",
@@ -149,6 +150,7 @@ func (s *RootlessContainerInterfaceSuite) TestAppArmorSpec(c *C) {
 		"capability kill,\n",
 		// Parent proc and apparmor attrs (non-owner for keep-id).
 		"@{PROC}/@{pid}/mounts r,\n",
+		"@{PROC}/@{pid}/cgroup r,\n",
 		"@{PROC}/@{pid}/oom_score_adj w,\n",
 		"@{PROC}/@{pid}/task/@{tid}/attr/apparmor/current r,\n",
 		"@{PROC}/@{pid}/task/@{tid}/attr/apparmor/exec w,\n",
@@ -156,11 +158,12 @@ func (s *RootlessContainerInterfaceSuite) TestAppArmorSpec(c *C) {
 		"ptrace (trace,read) peer=snap.@{SNAP_INSTANCE_NAME}.*//container,\n",
 		"signal peer=snap.@{SNAP_INSTANCE_NAME}.*//container,\n",
 		"mount fstype=overlay,tmpfs,proc,sysfs,devpts,mqueue,cgroup2 -> @{HOME}/snap/@{SNAP_INSTANCE_NAME}/**,\n",
-		"mount options in (rw,rbind,rprivate,private,rshared,remount,bind,move,runbindable,nosuid,nodev,noexec,ro,relatime,strictatime) -> @{HOME}/snap/@{SNAP_INSTANCE_NAME}/**,\n",
-		"mount options in (rw,rbind,rprivate,private,rshared,remount,bind,move,runbindable,nosuid,nodev,noexec,ro,relatime,strictatime) -> /run/user/[0-9]*/snap.@{SNAP_INSTANCE_NAME}/**,\n",
+		"mount options in (rw,rbind,rprivate,rslave,private,rshared,remount,bind,move,runbindable,nosuid,nodev,noexec,ro,relatime,strictatime) -> @{HOME}/snap/@{SNAP_INSTANCE_NAME}/**,\n",
+		"mount options in (rw,rbind,rprivate,rslave,private,rshared,remount,bind,move,runbindable,nosuid,nodev,noexec,ro,relatime,strictatime) -> /run/user/[0-9]*/snap.@{SNAP_INSTANCE_NAME}/**,\n",
 		"mount fstype=tmpfs options=(ro,nosuid,nodev,noexec) -> /tmp/,\n",
 		"mount options=(rw,runbindable) -> /,\n",
 		"mount options=(rw,rprivate) -> /,\n",
+		"mount options=(rw,rslave) -> /,\n",
 		"umount @{HOME}/snap/@{SNAP_INSTANCE_NAME}/**,\n",
 		"umount /run/user/[0-9]*/snap.@{SNAP_INSTANCE_NAME}/**,\n",
 		"umount /,\n",
@@ -189,14 +192,16 @@ func (s *RootlessContainerInterfaceSuite) TestAppArmorSpec(c *C) {
 		"/run/user/[0-9]*/snap.@{SNAP_INSTANCE_NAME}/** rwkl,\n",
 		"/user-data/*/snap/@{SNAP_INSTANCE_NAME}/** rwkl,\n",
 		// Entry into the nested child profile.
-		"change_profile -> snap.@{SNAP_INSTANCE_NAME}.@{SNAP_COMMAND_NAME}//container,\n",
+		"change_profile -> snap.@{SNAP_INSTANCE_NAME}.*//container,\n",
 		"  profile container flags=(attach_disconnected,mediate_deleted) {\n",
 		"    #include <abstractions/base>\n",
 		"    file,\n",
 		"    network,\n",
 		"    capability,\n",
 		"    umount,\n",
-		"    signal (receive) peer=snap.@{SNAP_INSTANCE_NAME}.@{SNAP_COMMAND_NAME},\n",
+		"    mount,\n",
+		"    signal (receive) peer=snap.@{SNAP_INSTANCE_NAME}.*,\n",
+		"    ptrace (trace,read) peer=snap.@{SNAP_INSTANCE_NAME}.*,\n",
 		"    ptrace (trace,read) peer=snap.@{SNAP_INSTANCE_NAME}.*//container,\n",
 		"    deny @{PROC}/* w,\n",
 		"    deny @{PROC}/{[^1-9],[^1-9][^0-9],[^1-9s][^0-9y][^0-9s],[^1-9][^0-9][^0-9][^0-9]*}/** w,\n",
@@ -290,6 +295,51 @@ profile "snap.consumer_work.shell" flags=(attach_disconnected,mediate_deleted) {
 	c.Assert(names, testutil.DeepContains, "snap.consumer_work.shell//container")
 }
 
+func (s *RootlessContainerInterfaceSuite) TestAppArmorParseCrossAppProfiles(c *C) {
+	parser, err := exec.LookPath("apparmor_parser")
+	if err != nil {
+		c.Skip("apparmor_parser not available")
+	}
+
+	appSet, err := interfaces.NewSnapAppSet(s.plug.Snap(), nil)
+	c.Assert(err, IsNil)
+	spec := apparmor.NewSpecification(appSet)
+	restore := apparmor_sandbox.MockFeatures(nil, nil, []string{"userns"}, nil)
+	defer restore()
+	c.Assert(spec.AddConnectedPlug(s.iface, s.plug, s.slot), IsNil)
+	snippet := spec.SnippetForTag("snap.consumer.app")
+
+	profileHeader := `#include <tunables/global>
+@{SNAP_NAME}="consumer"
+@{SNAP_INSTANCE_NAME}="consumer"
+@{SNAP_INSTANCE_DESKTOP}="consumer"
+@{SNAP_COMMAND_NAME}="app"
+@{SNAP_REVISION}="1"
+@{PROFILE_DBUS}="snap_2econsumer_2eapp"
+@{INSTALL_DIR}="/{,var/lib/snapd/}snap"
+`
+	profile := profileHeader + `
+profile "snap.consumer.distrobox" flags=(attach_disconnected,mediate_deleted) {
+` + snippet + `
+}
+profile "snap.consumer.toolboxd" flags=(attach_disconnected,mediate_deleted) {
+` + snippet + `
+}
+`
+	cmd := exec.Command(parser, "-QKS")
+	cmd.Stdin = strings.NewReader(profile)
+	out, err := cmd.CombinedOutput()
+	c.Assert(err, IsNil, Commentf("apparmor_parser failed: %s", out))
+
+	cmd = exec.Command(parser, "-QN")
+	cmd.Stdin = strings.NewReader(profile)
+	out, err = cmd.CombinedOutput()
+	c.Assert(err, IsNil, Commentf("apparmor_parser -N failed: %s", out))
+	names := strings.Fields(string(out))
+	c.Assert(names, testutil.DeepContains, "snap.consumer.distrobox//container")
+	c.Assert(names, testutil.DeepContains, "snap.consumer.toolboxd//container")
+}
+
 func (s *RootlessContainerInterfaceSuite) TestUDevSpec(c *C) {
 	appSet, err := interfaces.NewSnapAppSet(s.plug.Snap(), nil)
 	c.Assert(err, IsNil)
@@ -335,6 +385,7 @@ func (s *RootlessContainerInterfaceSuite) TestSeccompSpec(c *C) {
 		"\nsethostname\n",
 		"\nsetdomainname\n",
 		"\npidfd_send_signal\n",
+		"\nsocket AF_NETLINK - NETLINK_AUDIT\n",
 	} {
 		c.Assert(snippet, testutil.Contains, line)
 	}

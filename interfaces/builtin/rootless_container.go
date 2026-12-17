@@ -72,6 +72,7 @@ capability setuid,
 capability setgid,
 capability dac_override,
 capability sys_ptrace,
+capability sys_nice,
 capability net_admin,
 capability chown,
 capability fowner,
@@ -83,6 +84,7 @@ capability setpcap,
 capability setfcap,
 capability kill,
 @{PROC}/@{pid}/mounts r,
+@{PROC}/@{pid}/cgroup r,
 @{PROC}/@{pid}/oom_score_adj w,
 @{PROC}/@{pid}/task/@{tid}/attr/apparmor/current r,
 @{PROC}/@{pid}/task/@{tid}/attr/apparmor/exec w,
@@ -92,11 +94,12 @@ capability kill,
 ptrace (trace,read) peer=snap.@{SNAP_INSTANCE_NAME}.*//container,
 signal peer=snap.@{SNAP_INSTANCE_NAME}.*//container,
 mount fstype=overlay,tmpfs,proc,sysfs,devpts,mqueue,cgroup2 -> @{HOME}/snap/@{SNAP_INSTANCE_NAME}/**,
-mount options in (rw,rbind,rprivate,private,rshared,remount,bind,move,runbindable,nosuid,nodev,noexec,ro,relatime,strictatime) -> @{HOME}/snap/@{SNAP_INSTANCE_NAME}/**,
-mount options in (rw,rbind,rprivate,private,rshared,remount,bind,move,runbindable,nosuid,nodev,noexec,ro,relatime,strictatime) -> /run/user/[0-9]*/snap.@{SNAP_INSTANCE_NAME}/**,
+mount options in (rw,rbind,rprivate,rslave,private,rshared,remount,bind,move,runbindable,nosuid,nodev,noexec,ro,relatime,strictatime) -> @{HOME}/snap/@{SNAP_INSTANCE_NAME}/**,
+mount options in (rw,rbind,rprivate,rslave,private,rshared,remount,bind,move,runbindable,nosuid,nodev,noexec,ro,relatime,strictatime) -> /run/user/[0-9]*/snap.@{SNAP_INSTANCE_NAME}/**,
 mount fstype=tmpfs options=(ro,nosuid,nodev,noexec) -> /tmp/,
 mount options=(rw,runbindable) -> /,
 mount options=(rw,rprivate) -> /,
+mount options=(rw,rslave) -> /,
 umount @{HOME}/snap/@{SNAP_INSTANCE_NAME}/**,
 umount /run/user/[0-9]*/snap.@{SNAP_INSTANCE_NAME}/**,
 umount /,
@@ -122,14 +125,20 @@ owner /sys/fs/cgroup/user.slice/user-[0-9]*.slice/user@[0-9]*.service/app.slice/
 @{HOME}/snap/@{SNAP_INSTANCE_NAME}/** rwkl,
 /run/user/[0-9]*/snap.@{SNAP_INSTANCE_NAME}/** rwkl,
 /user-data/*/snap/@{SNAP_INSTANCE_NAME}/** rwkl,
-change_profile -> snap.@{SNAP_INSTANCE_NAME}.@{SNAP_COMMAND_NAME}//container,
+change_profile -> snap.@{SNAP_INSTANCE_NAME}.*//container,
   profile container flags=(attach_disconnected,mediate_deleted) {
     #include <abstractions/base>
     file,
     network,
     capability,
     umount,
-    signal (receive) peer=snap.@{SNAP_INSTANCE_NAME}.@{SNAP_COMMAND_NAME},
+    # distrobox-init sets up devpts, /dev/ptmx, rshared / and dynamic
+    # /run/host bind mounts. Scoped rules cannot cover the dynamic targets;
+    # the child runs in a rootless userns and already has broad
+    # file/network/capability/umount, with mount confined to its mount ns.
+    mount,
+    signal (receive) peer=snap.@{SNAP_INSTANCE_NAME}.*,
+    ptrace (trace,read) peer=snap.@{SNAP_INSTANCE_NAME}.*,
     ptrace (trace,read) peer=snap.@{SNAP_INSTANCE_NAME}.*//container,
     deny @{PROC}/* w,
     deny @{PROC}/{[^1-9],[^1-9][^0-9],[^1-9s][^0-9y][^0-9s],[^1-9][^0-9][^0-9][^0-9]*}/** w,
@@ -179,6 +188,7 @@ mknodat
 sethostname
 setdomainname
 pidfd_send_signal
+socket AF_NETLINK - NETLINK_AUDIT
 `
 
 type rootlessContainerInterface struct {
