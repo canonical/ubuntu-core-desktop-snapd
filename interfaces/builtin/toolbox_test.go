@@ -157,6 +157,10 @@ func (s *ToolboxInterfaceSuite) TestUsedSecuritySystems(c *C) {
 		c.Assert(proxySnippet, testutil.Contains, ownership)
 	}
 	c.Assert(proxySnippet, testutil.Contains, "    peer=(name=org.freedesktop.DBus, label=unconfined),\n")
+	// Session-bus bind permission is scoped to the toolbox slot app;
+	// the system bus stays unbound.
+	c.Assert(proxySnippet, testutil.Contains, "dbus (bind)\n    bus=session,\n")
+	c.Assert(proxySnippet, Not(testutil.Contains), "bus=system")
 	// No unconditional/broad session-bus dbus grant.
 	for _, line := range strings.Split(proxySnippet, "\n") {
 		trimmed := strings.TrimSpace(line)
@@ -194,6 +198,7 @@ func (s *ToolboxInterfaceSuite) TestAppArmorSpec(c *C) {
 	c.Assert(snippet, testutil.Contains, "owner /run/user/[0-9]*/snap.distrobox/toolbox.sock rw,")
 	c.Assert(snippet, testutil.Contains, "/snap/distrobox/*/bin/toolbox-shell rix,")
 	c.Assert(snippet, testutil.Contains, `unix (connect, send, receive) type=stream peer=(label="snap.distrobox.toolboxd"),`)
+	c.Assert(snippet, Not(testutil.Contains), "dbus (bind)")
 
 	// parallel installations use the slot snap's instance name in both
 	// the runtime socket path and the /snap mount path

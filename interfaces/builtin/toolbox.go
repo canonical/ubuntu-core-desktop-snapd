@@ -96,6 +96,14 @@ dbus (send)
     member={Hello,AddMatch,RemoveMatch,GetNameOwner,NameHasOwner,ListNames,ListActivatableNames,StartServiceByName,GetConnectionUnixProcessID,GetConnectionUnixUser,GetConnectionCredentials,GetId,RequestName,ReleaseName,ListQueuedOwners}
     peer=(name=org.freedesktop.DBus, label=unconfined),
 
+# Opt-in dbus.proxy.own names are configured per profile at runtime, so
+# the toolbox slot app needs session-bus name bind permission without a
+# fixed name list. Only the trusted toolboxd parent gets this rule;
+# xdg-dbus-proxy still filters allowed own names, the container child
+# has no dbus rules, and the system bus remains unbound.
+dbus (bind)
+    bus=session,
+
 dbus (receive)
     bus=session
     path=/org/freedesktop/DBus
