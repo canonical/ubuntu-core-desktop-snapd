@@ -29,6 +29,7 @@ import (
 	"github.com/snapcore/snapd/interfaces/apparmor"
 	"github.com/snapcore/snapd/interfaces/builtin"
 	"github.com/snapcore/snapd/interfaces/seccomp"
+	"github.com/snapcore/snapd/interfaces/udev"
 	apparmor_sandbox "github.com/snapcore/snapd/sandbox/apparmor"
 	"github.com/snapcore/snapd/snap"
 	"github.com/snapcore/snapd/testutil"
@@ -127,11 +128,9 @@ func (s *RootlessContainerInterfaceSuite) TestAppArmorSpec(c *C) {
 		"/var/lib/snapd/hostfs/usr/bin/newgidmap ixr,\n",
 		// Podman rootless re-exec.
 		"/usr/bin/podman ixr,\n",
-		// Parent profile namespaces/identity.
-		"owner @{PROC}/[0-9]*/uid_map rw,\n",
-		"owner @{PROC}/[0-9]*/gid_map rw,\n",
-		"owner @{PROC}/[0-9]*/setgroups rw,\n",
-		"owner @{PROC}/@{pid}/task/@{tid}/mountinfo r,\n",
+		// Parent profile namespaces/identity (non-owner for keep-id).
+		"@{PROC}/[0-9]*/{uid_map,gid_map,setgroups} rw,\n",
+		"@{PROC}/@{pid}/task/@{tid}/mountinfo r,\n",
 		"/proc/sys/user/max_user_namespaces r,\n",
 		"/proc/sys/kernel/unprivileged_userns_clone r,\n",
 		"/proc/sys/fs/binfmt_misc/{,status} r,\n",
@@ -146,11 +145,13 @@ func (s *RootlessContainerInterfaceSuite) TestAppArmorSpec(c *C) {
 		"capability fowner,\n",
 		"capability fsetid,\n",
 		"capability setpcap,\n",
-		// Parent proc and apparmor attrs.
-		"owner @{PROC}/@{pid}/mounts r,\n",
-		"owner @{PROC}/@{pid}/oom_score_adj w,\n",
-		"owner @{PROC}/@{pid}/task/@{tid}/attr/apparmor/current r,\n",
-		"owner @{PROC}/@{pid}/task/@{tid}/attr/apparmor/exec w,\n",
+		"capability setfcap,\n",
+		"capability kill,\n",
+		// Parent proc and apparmor attrs (non-owner for keep-id).
+		"@{PROC}/@{pid}/mounts r,\n",
+		"@{PROC}/@{pid}/oom_score_adj w,\n",
+		"@{PROC}/@{pid}/task/@{tid}/attr/apparmor/current r,\n",
+		"@{PROC}/@{pid}/task/@{tid}/attr/apparmor/exec w,\n",
 		// Parent peer rules and targeted mount/umount/pivot_root rules.
 		"ptrace (trace,read) peer=snap.@{SNAP_INSTANCE_NAME}.*//container,\n",
 		"signal peer=snap.@{SNAP_INSTANCE_NAME}.*//container,\n",
@@ -170,6 +171,7 @@ func (s *RootlessContainerInterfaceSuite) TestAppArmorSpec(c *C) {
 		"@{PROC}/sys/net/ipv4/tcp_syn_linear_timeouts r,\n",
 		"@{PROC}/sys/net/ipv4/tcp_rto_max_ms r,\n",
 		// Cgroupfs controller discovery and single container cgroup.
+		"/sys/kernel/cgroup/delegate r,\n",
 		"/sys/fs/cgroup/ r,\n",
 		"/sys/fs/cgroup/cgroup.controllers r,\n",
 		"/sys/fs/cgroup/user.slice/ r,\n",
@@ -181,7 +183,7 @@ func (s *RootlessContainerInterfaceSuite) TestAppArmorSpec(c *C) {
 		"owner /sys/fs/cgroup/user.slice/user-[0-9]*.slice/user@[0-9]*.service/app.slice/ r,\n",
 		"owner /sys/fs/cgroup/**/snap.@{SNAP_INSTANCE_NAME}.*/cgroup.controllers r,\n",
 		"owner /sys/fs/cgroup/user.slice/user-[0-9]*.slice/user@[0-9]*.service/app.slice/cgroup.controllers r,\n",
-		`owner /sys/fs/cgroup/user.slice/user-[0-9]*.slice/user@[0-9]*.service/app.slice/[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]/{,**} rw,`,
+		`/sys/fs/cgroup/user.slice/user-[0-9]*.slice/user@[0-9]*.service/app.slice/[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]/{,**} rw,`,
 		// Storage and runtime write rules.
 		"@{HOME}/snap/@{SNAP_INSTANCE_NAME}/** rwkl,\n",
 		"/run/user/[0-9]*/snap.@{SNAP_INSTANCE_NAME}/** rwkl,\n",
@@ -219,6 +221,14 @@ func (s *RootlessContainerInterfaceSuite) TestAppArmorSpec(c *C) {
 	parent := snippet[:strings.Index(snippet, "profile container")]
 	for _, generic := range []string{"\nmount,\n", "\numount,\n", "\npivot_root,\n"} {
 		c.Assert(parent, Not(testutil.Contains), generic)
+	}
+	// C1 owner rules on mapped-uid runtime proc access were replaced by
+	// path-scoped non-owner rules; the container cgroup path likewise.
+	c.Assert(parent, Not(testutil.Contains), "owner @{PROC}/")
+	c.Assert(parent, Not(testutil.Contains), "owner /sys/fs/cgroup/user.slice/user-[0-9]*.slice/user@[0-9]*.service/app.slice/[0-9a-f]")
+	// FUSE policy was reverted; no /dev/fuse or FUSE mount rules remain.
+	for _, removed := range []string{"/dev/fuse", "fuse.fuse-overlayfs", "fstype=fuse"} {
+		c.Assert(parent, Not(testutil.Contains), removed)
 	}
 }
 
@@ -278,6 +288,15 @@ profile "snap.consumer_work.shell" flags=(attach_disconnected,mediate_deleted) {
 	names := strings.Fields(string(out))
 	c.Assert(names, testutil.DeepContains, "snap.consumer_work.shell")
 	c.Assert(names, testutil.DeepContains, "snap.consumer_work.shell//container")
+}
+
+func (s *RootlessContainerInterfaceSuite) TestUDevSpec(c *C) {
+	appSet, err := interfaces.NewSnapAppSet(s.plug.Snap(), nil)
+	c.Assert(err, IsNil)
+	spec := udev.NewSpecification(appSet)
+	c.Assert(spec.AddConnectedPlug(s.iface, s.plug, s.slot), IsNil)
+	// FUSE policy was reverted; rootless-container must not tag /dev/fuse.
+	c.Assert(spec.Snippets(), HasLen, 0)
 }
 
 func (s *RootlessContainerInterfaceSuite) TestSeccompSpec(c *C) {

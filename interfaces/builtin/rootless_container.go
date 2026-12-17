@@ -58,10 +58,12 @@ const rootlessContainerConnectedPlugAppArmor = `
 
 userns,
 
-owner @{PROC}/[0-9]*/uid_map rw,
-owner @{PROC}/[0-9]*/gid_map rw,
-owner @{PROC}/[0-9]*/setgroups rw,
-owner @{PROC}/@{pid}/task/@{tid}/mountinfo r,
+# keep-id containers map container root to the host subordinate uid, so
+# crun and mapped-uid processes can have a different fsuid than the owner
+# of the proc and cgroup files they access. Use path-scoped non-owner
+# rules; kernel DAC and proc/userns checks still apply.
+@{PROC}/[0-9]*/{uid_map,gid_map,setgroups} rw,
+@{PROC}/@{pid}/task/@{tid}/mountinfo r,
 /proc/sys/user/max_user_namespaces r,
 /proc/sys/kernel/unprivileged_userns_clone r,
 /proc/sys/fs/binfmt_misc/{,status} r,
@@ -75,10 +77,15 @@ capability chown,
 capability fowner,
 capability fsetid,
 capability setpcap,
-owner @{PROC}/@{pid}/mounts r,
-owner @{PROC}/@{pid}/oom_score_adj w,
-owner @{PROC}/@{pid}/task/@{tid}/attr/apparmor/current r,
-owner @{PROC}/@{pid}/task/@{tid}/attr/apparmor/exec w,
+# setfcap is needed by crun to write keep-id uid_map mappings; kill lets
+# crun clean up userns children across mapped uids (capability rules cannot
+# be peer-scoped).
+capability setfcap,
+capability kill,
+@{PROC}/@{pid}/mounts r,
+@{PROC}/@{pid}/oom_score_adj w,
+@{PROC}/@{pid}/task/@{tid}/attr/apparmor/current r,
+@{PROC}/@{pid}/task/@{tid}/attr/apparmor/exec w,
 ` + userNSConnectedPlugUidmapAppArmor + `
 # rootless podman re-execs /usr/bin/podman to set up the user namespace
 /usr/bin/podman ixr,
@@ -99,6 +106,7 @@ pivot_root /tmp/,
 @{PROC}/sys/net/ipv4/tcp_syn_retries r,
 @{PROC}/sys/net/ipv4/tcp_syn_linear_timeouts r,
 @{PROC}/sys/net/ipv4/tcp_rto_max_ms r,
+/sys/kernel/cgroup/delegate r,
 /sys/fs/cgroup/ r,
 /sys/fs/cgroup/cgroup.controllers r,
 /sys/fs/cgroup/user.slice/ r,
@@ -110,7 +118,7 @@ pivot_root /tmp/,
 owner /sys/fs/cgroup/user.slice/user-[0-9]*.slice/user@[0-9]*.service/app.slice/ r,
 owner /sys/fs/cgroup/**/snap.@{SNAP_INSTANCE_NAME}.*/cgroup.controllers r,
 owner /sys/fs/cgroup/user.slice/user-[0-9]*.slice/user@[0-9]*.service/app.slice/cgroup.controllers r,
-owner /sys/fs/cgroup/user.slice/user-[0-9]*.slice/user@[0-9]*.service/app.slice/[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]/{,**} rw,
+/sys/fs/cgroup/user.slice/user-[0-9]*.slice/user@[0-9]*.service/app.slice/[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]/{,**} rw,
 @{HOME}/snap/@{SNAP_INSTANCE_NAME}/** rwkl,
 /run/user/[0-9]*/snap.@{SNAP_INSTANCE_NAME}/** rwkl,
 /user-data/*/snap/@{SNAP_INSTANCE_NAME}/** rwkl,
