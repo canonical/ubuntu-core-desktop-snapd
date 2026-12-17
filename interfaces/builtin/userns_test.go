@@ -96,7 +96,25 @@ func (s *UserNSInterfaceSuite) TestAppArmorSpec(c *C) {
 	defer restore()
 	c.Assert(spec.AddConnectedPlug(s.iface, s.plug, s.slot), IsNil)
 	c.Assert(spec.SecurityTags(), DeepEquals, []string{"snap.consumer.app"})
-	c.Assert(spec.SnippetForTag("snap.consumer.app"), testutil.Contains, "userns,\n")
+	snippet := spec.SnippetForTag("snap.consumer.app")
+	c.Assert(snippet, testutil.Contains, "userns,\n")
+	c.Assert(snippet, testutil.Contains, "/etc/subuid r,\n")
+	c.Assert(snippet, testutil.Contains, "/etc/subgid r,\n")
+	c.Assert(snippet, testutil.Contains, "/etc/login.defs r,\n")
+	c.Assert(snippet, testutil.Contains, "/var/lib/snapd/hostfs/usr/bin/newuidmap ixr,\n")
+	c.Assert(snippet, testutil.Contains, "/var/lib/snapd/hostfs/usr/bin/newgidmap ixr,\n")
+	// The uidmap exposure must not add any mount rules to plain userns.
+	c.Assert(snippet, Not(testutil.Contains), "mount ")
+}
+
+func (s *UserNSInterfaceSuite) TestAppArmorSpecNoUserNSFeature(c *C) {
+	appSet, err := interfaces.NewSnapAppSet(s.plug.Snap(), nil)
+	c.Assert(err, IsNil)
+	spec := apparmor.NewSpecification(appSet)
+	restore := apparmor_sandbox.MockFeatures(nil, nil, nil, nil)
+	defer restore()
+	c.Assert(spec.AddConnectedPlug(s.iface, s.plug, s.slot), IsNil)
+	c.Assert(spec.SnippetForTag("snap.consumer.app"), Equals, "")
 }
 
 func (s *UserNSInterfaceSuite) TestSeccompSpec(c *C) {

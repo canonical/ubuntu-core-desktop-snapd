@@ -43,11 +43,23 @@ const userNSBaseDeclarationSlots = `
     deny-auto-connection: true
 `
 
+// Host uidmap helpers are file-capped on the host and can be executed
+// directly through hostfs. They read the subordinate ID databases and
+// login.defs from the host paths below. Do not bind-mount host files here:
+// the plain userns interface must stay narrow for browsers and bwrap.
+const userNSConnectedPlugUidmapAppArmor = `
+/etc/subuid r,
+/etc/subgid r,
+/etc/login.defs r,
+/var/lib/snapd/hostfs/usr/bin/newuidmap ixr,
+/var/lib/snapd/hostfs/usr/bin/newgidmap ixr,
+`
+
 const userNSConnectedPlugAppArmorSupported = `
 # Description: allow to use user namespaces
 
 userns,
-`
+` + userNSConnectedPlugUidmapAppArmor
 
 const userNSConnectedPlugSeccomp = `
 # allow the use of clone and unshare to use new user namespaces
@@ -63,7 +75,7 @@ func (iface *userNSInterface) Name() string {
 	return "userns"
 }
 
-func (iface *userNSInterface) userNSAppArmorSupported() (bool, error) {
+func userNSAppArmorSupported() (bool, error) {
 	if apparmor_sandbox.ProbedLevel() == apparmor_sandbox.Unsupported {
 		// AppArmor is not supported at all; no need to add rules
 		return false, nil
@@ -82,7 +94,7 @@ func (iface *userNSInterface) userNSAppArmorSupported() (bool, error) {
 }
 
 func (iface *userNSInterface) AppArmorConnectedPlug(spec *apparmor.Specification, plug *interfaces.ConnectedPlug, slot *interfaces.ConnectedSlot) error {
-	supported, err := iface.userNSAppArmorSupported()
+	supported, err := userNSAppArmorSupported()
 	if err != nil {
 		return err
 	}
