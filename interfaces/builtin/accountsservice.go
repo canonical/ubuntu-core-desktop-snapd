@@ -177,12 +177,23 @@ dbus (send)
 /etc/pam.d/{,*} r,
 /{,usr/}lib/@{multiarch}/security/* ixr,
 
-# Needed by useradd/usermod
+# Needed by useradd/usermod and adduser's privileged home/skel copy.
+# adduser creates the home directory and chowns it to the new user before
+# copying /etc/skel into it, so the root adduser process needs DAC
+# override/read-search to traverse and write the user-owned 0750 home.
 network netlink raw,
 capability audit_write,
 capability chown,
+capability dac_override,
+capability dac_read_search,
 capability fowner,
 capability fsetid,
+
+# Language validation runs language-validate as the target user: the
+# daemon's forked child calls setgid()/setuid() before exec while still
+# under this profile, so these cannot be scoped to the helper's exec.
+capability setgid,
+capability setuid,
 
 # The helpers write login accounting records
 # faillog tracks failed events, lastlog maintains records of the last
@@ -198,7 +209,10 @@ capability fsetid,
 /usr/share/language-tools/{,*} r,
 
 # Daemon reads
+# /etc/default/locale is a symlink to /etc/writable/locale.conf and
+# AppArmor mediates the resolved path.
 /etc/default/locale r,
+/etc/writable/locale.conf r,
 /etc/shadow r,
 /etc/shells r,
 # SetAutomaticLogin rewrites custom.conf in place: g_file_set_contents

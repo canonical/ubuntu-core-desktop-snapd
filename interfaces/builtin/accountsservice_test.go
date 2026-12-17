@@ -165,6 +165,14 @@ func (s *AccountsserviceInterfaceSuite) TestAppArmorSpec(c *C) {
 	c.Assert(spec.SnippetForTag("snap.producer.app"), testutil.Contains, `/{,usr/}bin/perl ixr,`)
 	c.Assert(spec.SnippetForTag("snap.producer.app"), testutil.Contains, `/etc/skel/{,**} r,`)
 	c.Assert(spec.SnippetForTag("snap.producer.app"), testutil.Contains, `/var/lib/AccountsService/** rwkl,`)
+	// adduser needs DAC override/read-search to populate the new user's home
+	c.Assert(spec.SnippetForTag("snap.producer.app"), testutil.Contains, "capability dac_override,")
+	c.Assert(spec.SnippetForTag("snap.producer.app"), testutil.Contains, "capability dac_read_search,")
+	// language validation drops to the target user before exec
+	c.Assert(spec.SnippetForTag("snap.producer.app"), testutil.Contains, "capability setuid,")
+	c.Assert(spec.SnippetForTag("snap.producer.app"), testutil.Contains, "capability setgid,")
+	c.Assert(spec.SnippetForTag("snap.producer.app"), testutil.Contains, `/etc/writable/locale.conf r,`)
+	c.Assert(spec.SnippetForTag("snap.producer.app"), Not(testutil.Contains), "capability sys_admin,")
 }
 
 func (s *AccountsserviceInterfaceSuite) TestStaticInfo(c *C) {
