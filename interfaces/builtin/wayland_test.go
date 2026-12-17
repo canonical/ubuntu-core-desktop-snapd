@@ -21,6 +21,8 @@ package builtin_test
 
 import (
 	"fmt"
+	"os/exec"
+	"strings"
 
 	. "gopkg.in/check.v1"
 
@@ -124,7 +126,40 @@ func (s *WaylandInterfaceSuite) TestAppArmorSpec(c *C) {
 	spec = apparmor.NewSpecification(appSet)
 	c.Assert(spec.AddPermanentSlot(s.iface, s.coreSlotInfo), IsNil)
 	c.Assert(spec.SecurityTags(), DeepEquals, []string{"snap.wayland.app1"})
-	c.Assert(spec.SnippetForTag("snap.wayland.app1"), testutil.Contains, "capability sys_tty_config,")
+	permanentSlot := spec.SnippetForTag("snap.wayland.app1")
+	c.Assert(permanentSlot, testutil.Contains, "capability sys_tty_config,")
+	c.Assert(permanentSlot, testutil.Contains, "owner /{dev,run}/shm/* rw,\n")
+	c.Assert(permanentSlot, Not(testutil.Contains), "/{dev,run}/shm/**")
+	c.Assert(permanentSlot, Not(testutil.Contains), "\n/{dev,run}/shm/")
+}
+
+func (s *WaylandInterfaceSuite) TestAppArmorPermanentSlotParse(c *C) {
+	parser, err := exec.LookPath("apparmor_parser")
+	if err != nil {
+		c.Skip("apparmor_parser not available")
+	}
+
+	appSet, err := interfaces.NewSnapAppSet(s.coreSlotInfo.Snap, nil)
+	c.Assert(err, IsNil)
+	spec := apparmor.NewSpecification(appSet)
+	c.Assert(spec.AddPermanentSlot(s.iface, s.coreSlotInfo), IsNil)
+	snippet := spec.SnippetForTag("snap.wayland.app1")
+
+	profile := `#include <tunables/global>
+profile "snap.wayland.app1" flags=(attach_disconnected,mediate_deleted) {
+` + snippet + `
+}
+`
+	cmd := exec.Command(parser, "-QKS")
+	cmd.Stdin = strings.NewReader(profile)
+	out, err := cmd.CombinedOutput()
+	c.Assert(err, IsNil, Commentf("apparmor_parser failed: %s", out))
+
+	cmd = exec.Command(parser, "-QN")
+	cmd.Stdin = strings.NewReader(profile)
+	out, err = cmd.CombinedOutput()
+	c.Assert(err, IsNil, Commentf("apparmor_parser -N failed: %s", out))
+	c.Assert(strings.Fields(string(out)), testutil.DeepContains, "snap.wayland.app1")
 }
 
 func (s *WaylandInterfaceSuite) TestAppArmorSpecOnClassic(c *C) {

@@ -58,6 +58,10 @@ owner /run/user/[0-9]*/wayland-[0-9]* rwk,
 # Some Wayland based toolkits (Qt, GTK3, SDL2) and Xwayland create shm files to pass
 # to the server. Although they are passed by FD we still need rw access to the file.
 /run/user/[0-9]*/snap.*/{wayland-cursor,xwayland}-shared-* rw,
+# Clients using shm_open() (for example wev) create files directly under
+# /dev/shm (or /run/shm on older systems) and pass the fd to the compositor.
+# Keep this non-recursive and owner-only.
+owner /{dev,run}/shm/* rw,
 
 # Allow write access to create /run/user/* to create XDG_RUNTIME_DIR (until
 # lp:1738197 is fixed). Note this is not needed if creating a session using
