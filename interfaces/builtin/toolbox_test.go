@@ -131,7 +131,7 @@ func (s *ToolboxInterfaceSuite) TestUsedSecuritySystems(c *C) {
 	proxySnippet := apparmorSpec.SnippetForTag("snap.distrobox.toolboxd")
 	for _, line := range []string{
 		"owner /run/user/[0-9]*/bus rw,\n",
-		"member={Hello,AddMatch,RemoveMatch,GetNameOwner,NameHasOwner,ListNames,ListActivatableNames,StartServiceByName,GetConnectionUnixProcessID,GetConnectionUnixUser,GetConnectionCredentials,GetId}\n",
+		"member={Hello,AddMatch,RemoveMatch,GetNameOwner,NameHasOwner,ListNames,ListActivatableNames,StartServiceByName,GetConnectionUnixProcessID,GetConnectionUnixUser,GetConnectionCredentials,GetId,RequestName,ReleaseName,ListQueuedOwners}\n",
 		"member={NameOwnerChanged,NameAcquired,NameLost}\n",
 		"peer=(name=org.freedesktop.DBus, label=unconfined),\n",
 		"path=/org/freedesktop/Notifications\n    interface=org.freedesktop.Notifications\n    peer=(label=\"{snap.ubuntu-desktop-session.gnome-shell-notifications,snap.ubuntu-desktop-session.gnome-shell}\"),\n",
@@ -151,10 +151,12 @@ func (s *ToolboxInterfaceSuite) TestUsedSecuritySystems(c *C) {
 	} {
 		c.Assert(proxySnippet, testutil.Contains, line, Commentf("missing permanent slot rule: %q", line))
 	}
-	// No bus name ownership is granted (the proxy runs without --own).
-	for _, forbidden := range []string{"RequestName", "ReleaseName", "ListQueuedOwners"} {
-		c.Assert(proxySnippet, Not(testutil.Contains), forbidden)
+	// Opt-in proxy --own bus name ownership is allowed only for the
+	// toolbox slot app and still bound to the org.freedesktop.DBus peer.
+	for _, ownership := range []string{"RequestName", "ReleaseName", "ListQueuedOwners"} {
+		c.Assert(proxySnippet, testutil.Contains, ownership)
 	}
+	c.Assert(proxySnippet, testutil.Contains, "    peer=(name=org.freedesktop.DBus, label=unconfined),\n")
 	// No unconditional/broad session-bus dbus grant.
 	for _, line := range strings.Split(proxySnippet, "\n") {
 		trimmed := strings.TrimSpace(line)

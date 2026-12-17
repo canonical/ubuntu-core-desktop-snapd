@@ -87,14 +87,13 @@ const toolboxPermanentSlotAppArmor = `
 # directory bind-mounted into containers.
 owner /run/user/[0-9]*/bus rw,
 
-# D-Bus daemon methods needed by xdg-dbus-proxy and filtered clients.
-# Bus name ownership methods are not granted because the proxy runs
-# without --own.
+# D-Bus daemon methods needed by xdg-dbus-proxy and filtered clients,
+# including opt-in name ownership (dbus.proxy.own) filtered by the proxy.
 dbus (send)
     bus=session
     path={/,/org/freedesktop/DBus}
     interface=org.freedesktop.DBus
-    member={Hello,AddMatch,RemoveMatch,GetNameOwner,NameHasOwner,ListNames,ListActivatableNames,StartServiceByName,GetConnectionUnixProcessID,GetConnectionUnixUser,GetConnectionCredentials,GetId}
+    member={Hello,AddMatch,RemoveMatch,GetNameOwner,NameHasOwner,ListNames,ListActivatableNames,StartServiceByName,GetConnectionUnixProcessID,GetConnectionUnixUser,GetConnectionCredentials,GetId,RequestName,ReleaseName,ListQueuedOwners}
     peer=(name=org.freedesktop.DBus, label=unconfined),
 
 dbus (receive)
