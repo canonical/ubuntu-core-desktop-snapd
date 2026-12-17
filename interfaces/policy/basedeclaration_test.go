@@ -901,6 +901,7 @@ var (
 		"steam-support":             {"core"},
 		"storage-framework-service": {"app"},
 		"thumbnailer-service":       {"app"},
+		"toolbox":                   {"app"},
 		"ubuntu-download-manager":   {"app"},
 		"udisks2":                   {"app", "core"},
 		"uhid":                      {"core"},

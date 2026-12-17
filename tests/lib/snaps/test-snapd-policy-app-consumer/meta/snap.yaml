@@ -266,6 +266,9 @@ apps:
   thumbnailer-service:
     command: bin/run
     plugs: [ thumbnailer-service ]
+  toolbox:
+    command: bin/run
+    plugs: [ toolbox ]
   tpm:
     command: bin/run
     plugs: [ tpm ]

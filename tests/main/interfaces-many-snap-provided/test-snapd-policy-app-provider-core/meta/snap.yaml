@@ -24,6 +24,7 @@ slots:
   online-accounts-service: null
   storage-framework-service: null
   thumbnailer-service: null
+  toolbox: null
   ubuntu-download-manager: null
   unity8: null
   unity8-calendar: null
@@ -85,6 +86,9 @@ apps:
   thumbnailer-service:
     command: bin/run
     slots: [ thumbnailer-service ]
+  toolbox:
+    command: bin/run
+    slots: [ toolbox ]
   ubuntu-download-manager:
     command: bin/run
     slots: [ ubuntu-download-manager ]

@@ -1,0 +1,185 @@
+// -*- Mode: Go; indent-tabs-mode: t -*-
+
+/*
+ * Copyright (C) 2026 Canonical Ltd
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 3 as
+ * published by the Free Software Foundation.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
+ *
+ */
+
+package builtin_test
+
+import (
+	. "gopkg.in/check.v1"
+
+	"github.com/snapcore/snapd/interfaces"
+	"github.com/snapcore/snapd/interfaces/apparmor"
+	"github.com/snapcore/snapd/interfaces/builtin"
+	"github.com/snapcore/snapd/interfaces/seccomp"
+	"github.com/snapcore/snapd/snap"
+	"github.com/snapcore/snapd/testutil"
+)
+
+type ToolboxInterfaceSuite struct {
+	testutil.BaseTest
+
+	iface    interfaces.Interface
+	slotInfo *snap.SlotInfo
+	slot     *interfaces.ConnectedSlot
+	plugInfo *snap.PlugInfo
+	plug     *interfaces.ConnectedPlug
+}
+
+var _ = Suite(&ToolboxInterfaceSuite{
+	iface: builtin.MustInterface("toolbox"),
+})
+
+const toolboxConsumerYaml = `name: terminal
+version: 0
+apps:
+ app:
+  plugs: [toolbox]
+`
+
+const toolboxConsumerTwoAppsYaml = `name: terminal
+version: 0
+apps:
+ app1:
+  plugs: [toolbox]
+ app2:
+  plugs: [toolbox]
+ app3:
+`
+
+const toolboxProducerYaml = `name: distrobox
+version: 0
+apps:
+ toolboxd:
+  slots: [toolbox]
+`
+
+const toolboxProducerTwoAppsYaml = `name: distrobox
+version: 0
+apps:
+ app1:
+  slots: [toolbox]
+ app2:
+  slots: [toolbox]
+`
+
+func (s *ToolboxInterfaceSuite) SetUpTest(c *C) {
+	s.plug, s.plugInfo = MockConnectedPlug(c, toolboxConsumerYaml, nil, "toolbox")
+	s.slot, s.slotInfo = MockConnectedSlot(c, toolboxProducerYaml, nil, "toolbox")
+}
+
+func (s *ToolboxInterfaceSuite) TestName(c *C) {
+	c.Assert(s.iface.Name(), Equals, "toolbox")
+}
+
+func (s *ToolboxInterfaceSuite) TestSanitizeSlot(c *C) {
+	c.Assert(interfaces.BeforePrepareSlot(s.iface, s.slotInfo), IsNil)
+}
+
+func (s *ToolboxInterfaceSuite) TestSanitizePlug(c *C) {
+	c.Assert(interfaces.BeforePreparePlug(s.iface, s.plugInfo), IsNil)
+}
+
+func (s *ToolboxInterfaceSuite) TestUsedSecuritySystems(c *C) {
+	// connected plugs get AppArmor access to the slot socket and client
+	apparmorSpec := apparmor.NewSpecification(s.plug.AppSet())
+	err := apparmorSpec.AddConnectedPlug(s.iface, s.plug, s.slot)
+	c.Assert(err, IsNil)
+	c.Assert(apparmorSpec.SecurityTags(), DeepEquals, []string{"snap.terminal.app"})
+	c.Assert(apparmorSpec.SnippetForTag("snap.terminal.app"), testutil.Contains, "owner /run/user/[0-9]*/snap.distrobox/toolbox.sock rw,")
+	c.Assert(apparmorSpec.SnippetForTag("snap.terminal.app"), testutil.Contains, "/snap/distrobox/*/bin/toolbox-shell rix,")
+
+	// connected slots get a peer-scoped AppArmor rule
+	apparmorSpec = apparmor.NewSpecification(s.slot.AppSet())
+	err = apparmorSpec.AddConnectedSlot(s.iface, s.plug, s.slot)
+	c.Assert(err, IsNil)
+	c.Assert(apparmorSpec.SecurityTags(), DeepEquals, []string{"snap.distrobox.toolboxd"})
+	c.Assert(apparmorSpec.SnippetForTag("snap.distrobox.toolboxd"), testutil.Contains, `unix (accept, send, receive) type=stream peer=(label="snap.terminal.app"),`)
+
+	// no permanent slot AppArmor rules come from this interface (the
+	// default template owns the snap's private XDG_RUNTIME_DIR)
+	apparmorSpec = apparmor.NewSpecification(s.slot.AppSet())
+	err = apparmorSpec.AddPermanentSlot(s.iface, s.slotInfo)
+	c.Assert(err, IsNil)
+	c.Assert(apparmorSpec.SecurityTags(), HasLen, 0)
+
+	// permanent slots get the socket syscalls in seccomp
+	seccompSpec := seccomp.NewSpecification(s.slot.AppSet())
+	err = seccompSpec.AddPermanentSlot(s.iface, s.slotInfo)
+	c.Assert(err, IsNil)
+	c.Assert(seccompSpec.SecurityTags(), DeepEquals, []string{"snap.distrobox.toolboxd"})
+	snippet := seccompSpec.SnippetForTag("snap.distrobox.toolboxd")
+	c.Assert(snippet, testutil.Contains, "\nbind\nlisten\naccept\naccept4\n")
+}
+
+func (s *ToolboxInterfaceSuite) TestAppArmorSpec(c *C) {
+	// connected plug snippet has the concrete slot instance and app label
+	spec := apparmor.NewSpecification(s.plug.AppSet())
+	c.Assert(spec.AddConnectedPlug(s.iface, s.plug, s.slot), IsNil)
+	c.Assert(spec.SecurityTags(), DeepEquals, []string{"snap.terminal.app"})
+	snippet := spec.SnippetForTag("snap.terminal.app")
+	c.Assert(snippet, testutil.Contains, "owner /run/user/[0-9]*/snap.distrobox/toolbox.sock rw,")
+	c.Assert(snippet, testutil.Contains, "/snap/distrobox/*/bin/toolbox-shell rix,")
+	c.Assert(snippet, testutil.Contains, `unix (connect, send, receive) type=stream peer=(label="snap.distrobox.toolboxd"),`)
+
+	// parallel installations use the slot snap's instance name in both
+	// the runtime socket path and the /snap mount path
+	slot, _ := MockConnectedSlot(c, toolboxProducerYaml, nil, "toolbox")
+	slot.AppSet().Info().InstanceKey = "work"
+	spec = apparmor.NewSpecification(s.plug.AppSet())
+	c.Assert(spec.AddConnectedPlug(s.iface, s.plug, slot), IsNil)
+	snippet = spec.SnippetForTag("snap.terminal.app")
+	c.Assert(snippet, testutil.Contains, "owner /run/user/[0-9]*/snap.distrobox_work/toolbox.sock rw,")
+	c.Assert(snippet, testutil.Contains, "/snap/distrobox_work/*/bin/toolbox-shell rix,")
+	c.Assert(snippet, testutil.Contains, `unix (connect, send, receive) type=stream peer=(label="snap.distrobox_work.toolboxd"),`)
+	c.Assert(snippet, Not(testutil.Contains), "/snap/distrobox/*/bin/toolbox-shell")
+
+	// the label glob when all apps are bound to the slot
+	slot, _ = MockConnectedSlot(c, toolboxProducerTwoAppsYaml, nil, "toolbox")
+	spec = apparmor.NewSpecification(s.plug.AppSet())
+	c.Assert(spec.AddConnectedPlug(s.iface, s.plug, slot), IsNil)
+	c.Assert(spec.SnippetForTag("snap.terminal.app"), testutil.Contains, `peer=(label="snap.distrobox.*"),`)
+
+	// the label uses alternation when some, but not all, apps are bound
+	// to the plug (app3 declares no plugs)
+	plug, _ := MockConnectedPlug(c, toolboxConsumerTwoAppsYaml, nil, "toolbox")
+	spec = apparmor.NewSpecification(s.slot.AppSet())
+	c.Assert(spec.AddConnectedSlot(s.iface, plug, s.slot), IsNil)
+	c.Assert(spec.SecurityTags(), DeepEquals, []string{"snap.distrobox.toolboxd"})
+	c.Assert(spec.SnippetForTag("snap.distrobox.toolboxd"), testutil.Contains, `unix (accept, send, receive) type=stream peer=(label="snap.terminal{.app1,.app2}"),`)
+}
+
+func (s *ToolboxInterfaceSuite) TestStaticInfo(c *C) {
+	si := interfaces.StaticInfoOf(s.iface)
+	c.Assert(si.ImplicitOnCore, Equals, false)
+	c.Assert(si.ImplicitOnClassic, Equals, false)
+	c.Assert(si.Summary, Equals, `allows connecting to the toolbox daemon and running its shell client`)
+	c.Assert(si.BaseDeclarationSlots, testutil.Contains, "toolbox")
+	c.Assert(si.BaseDeclarationSlots, testutil.Contains, "slot-snap-type:")
+	c.Assert(si.BaseDeclarationSlots, testutil.Contains, "- app")
+	c.Assert(si.BaseDeclarationSlots, testutil.Contains, "deny-auto-connection: true")
+	c.Assert(si.BaseDeclarationPlugs, Equals, "")
+}
+
+func (s *ToolboxInterfaceSuite) TestAutoConnect(c *C) {
+	// the declarations decide; deny-auto-connection blocks this pair
+	c.Assert(s.iface.AutoConnect(s.plugInfo, s.slotInfo), Equals, true)
+}
+
+func (s *ToolboxInterfaceSuite) TestInterfaces(c *C) {
+	c.Check(builtin.Interfaces(), testutil.DeepContains, s.iface)
+}
