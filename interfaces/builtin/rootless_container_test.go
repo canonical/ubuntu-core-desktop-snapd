@@ -120,9 +120,13 @@ func (s *RootlessContainerInterfaceSuite) TestAppArmorSpec(c *C) {
 		"userns,\n",
 		"/etc/subuid r,\n",
 		"/etc/subgid r,\n",
+		"/var/lib/extrausers/subuid r,\n",
+		"/var/lib/extrausers/subgid r,\n",
 		"/etc/login.defs r,\n",
 		"/var/lib/snapd/hostfs/usr/bin/newuidmap ixr,\n",
 		"/var/lib/snapd/hostfs/usr/bin/newgidmap ixr,\n",
+		// Podman rootless re-exec.
+		"/usr/bin/podman ixr,\n",
 		// Parent profile namespaces/identity.
 		"owner @{PROC}/[0-9]*/uid_map rw,\n",
 		"owner @{PROC}/[0-9]*/gid_map rw,\n",

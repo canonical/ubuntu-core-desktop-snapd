@@ -100,6 +100,8 @@ func (s *UserNSInterfaceSuite) TestAppArmorSpec(c *C) {
 	c.Assert(snippet, testutil.Contains, "userns,\n")
 	c.Assert(snippet, testutil.Contains, "/etc/subuid r,\n")
 	c.Assert(snippet, testutil.Contains, "/etc/subgid r,\n")
+	c.Assert(snippet, testutil.Contains, "/var/lib/extrausers/subuid r,\n")
+	c.Assert(snippet, testutil.Contains, "/var/lib/extrausers/subgid r,\n")
 	c.Assert(snippet, testutil.Contains, "/etc/login.defs r,\n")
 	c.Assert(snippet, testutil.Contains, "/var/lib/snapd/hostfs/usr/bin/newuidmap ixr,\n")
 	c.Assert(snippet, testutil.Contains, "/var/lib/snapd/hostfs/usr/bin/newgidmap ixr,\n")

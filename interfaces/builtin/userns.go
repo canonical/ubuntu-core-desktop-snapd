@@ -45,11 +45,15 @@ const userNSBaseDeclarationSlots = `
 
 // Host uidmap helpers are file-capped on the host and can be executed
 // directly through hostfs. They read the subordinate ID databases and
-// login.defs from the host paths below. Do not bind-mount host files here:
-// the plain userns interface must stay narrow for browsers and bwrap.
+// login.defs from the host paths below. /etc/subuid and /etc/subgid are
+// symlinks resolved to /var/lib/extrausers, so allow both names. Do not
+// bind-mount host files here: the plain userns interface must stay narrow
+// for browsers and bwrap.
 const userNSConnectedPlugUidmapAppArmor = `
 /etc/subuid r,
 /etc/subgid r,
+/var/lib/extrausers/subuid r,
+/var/lib/extrausers/subgid r,
 /etc/login.defs r,
 /var/lib/snapd/hostfs/usr/bin/newuidmap ixr,
 /var/lib/snapd/hostfs/usr/bin/newgidmap ixr,

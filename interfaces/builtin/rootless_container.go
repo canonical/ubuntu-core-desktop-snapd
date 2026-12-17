@@ -80,6 +80,8 @@ owner @{PROC}/@{pid}/oom_score_adj w,
 owner @{PROC}/@{pid}/task/@{tid}/attr/apparmor/current r,
 owner @{PROC}/@{pid}/task/@{tid}/attr/apparmor/exec w,
 ` + userNSConnectedPlugUidmapAppArmor + `
+# rootless podman re-execs /usr/bin/podman to set up the user namespace
+/usr/bin/podman ixr,
 ptrace (trace,read) peer=snap.@{SNAP_INSTANCE_NAME}.*//container,
 signal peer=snap.@{SNAP_INSTANCE_NAME}.*//container,
 mount fstype=overlay,tmpfs,proc,sysfs,devpts,mqueue,cgroup2 -> @{HOME}/snap/@{SNAP_INSTANCE_NAME}/**,
