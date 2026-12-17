@@ -20,15 +20,18 @@
 package builtin_test
 
 import (
+	"fmt"
 	"os/exec"
 	"strings"
 
 	. "gopkg.in/check.v1"
 
+	"github.com/snapcore/snapd/dirs"
 	"github.com/snapcore/snapd/interfaces"
 	"github.com/snapcore/snapd/interfaces/apparmor"
 	"github.com/snapcore/snapd/interfaces/builtin"
 	"github.com/snapcore/snapd/interfaces/seccomp"
+	"github.com/snapcore/snapd/interfaces/udev"
 	apparmor_sandbox "github.com/snapcore/snapd/sandbox/apparmor"
 	"github.com/snapcore/snapd/snap"
 	"github.com/snapcore/snapd/testutil"
@@ -155,6 +158,8 @@ func (s *RootlessContainerInterfaceSuite) TestAppArmorSpec(c *C) {
 		"ptrace (trace,read) peer=snap.@{SNAP_INSTANCE_NAME}.*//container,\n",
 		"signal peer=snap.@{SNAP_INSTANCE_NAME}.*//container,\n",
 		"mount fstype=overlay,tmpfs,proc,sysfs,devpts,mqueue,cgroup2 -> @{HOME}/snap/@{SNAP_INSTANCE_NAME}/**,\n",
+		"mount fstype=fuse.fuse-overlayfs -> @{HOME}/snap/@{SNAP_INSTANCE_NAME}/**,\n",
+		"mount fstype=fuse.fuse-overlayfs -> /run/user/[0-9]*/snap.@{SNAP_INSTANCE_NAME}/**,\n",
 		"mount options in (rw,rbind,rprivate,private,rshared,remount,bind,move,runbindable,nosuid,nodev,noexec,ro,relatime,strictatime) -> @{HOME}/snap/@{SNAP_INSTANCE_NAME}/**,\n",
 		"mount options in (rw,rbind,rprivate,private,rshared,remount,bind,move,runbindable,nosuid,nodev,noexec,ro,relatime,strictatime) -> /run/user/[0-9]*/snap.@{SNAP_INSTANCE_NAME}/**,\n",
 		"mount fstype=tmpfs options=(ro,nosuid,nodev,noexec) -> /tmp/,\n",
@@ -165,6 +170,7 @@ func (s *RootlessContainerInterfaceSuite) TestAppArmorSpec(c *C) {
 		"umount /,\n",
 		"pivot_root @{HOME}/snap/@{SNAP_INSTANCE_NAME}/**,\n",
 		"pivot_root /tmp/,\n",
+		"/dev/fuse rw,\n",
 		"/dev/net/tun rw,\n",
 		"@{PROC}/sys/net/ipv4/tcp_syn_retries r,\n",
 		"@{PROC}/sys/net/ipv4/tcp_syn_linear_timeouts r,\n",
@@ -220,6 +226,12 @@ func (s *RootlessContainerInterfaceSuite) TestAppArmorSpec(c *C) {
 	for _, generic := range []string{"\nmount,\n", "\numount,\n", "\npivot_root,\n"} {
 		c.Assert(parent, Not(testutil.Contains), generic)
 	}
+	// FUSE mounts are scoped to the exact fuse-overlayfs fstype; no broad
+	// fuse.* mount grants or setuid helper paths are added.
+	c.Assert(parent, Not(testutil.Contains), "fstype=fuse.*")
+	c.Assert(parent, Not(testutil.Contains), "fusermount")
+	c.Assert(parent, Not(testutil.Contains), "/bin/mount")
+	c.Assert(parent, Not(testutil.Contains), "/usr/bin/mount")
 }
 
 func (s *RootlessContainerInterfaceSuite) TestAppArmorSpecNoUserNSFeature(c *C) {
@@ -278,6 +290,17 @@ profile "snap.consumer_work.shell" flags=(attach_disconnected,mediate_deleted) {
 	names := strings.Fields(string(out))
 	c.Assert(names, testutil.DeepContains, "snap.consumer_work.shell")
 	c.Assert(names, testutil.DeepContains, "snap.consumer_work.shell//container")
+}
+
+func (s *RootlessContainerInterfaceSuite) TestUDevSpec(c *C) {
+	appSet, err := interfaces.NewSnapAppSet(s.plug.Snap(), nil)
+	c.Assert(err, IsNil)
+	spec := udev.NewSpecification(appSet)
+	c.Assert(spec.AddConnectedPlug(s.iface, s.plug, s.slot), IsNil)
+	c.Assert(spec.Snippets(), HasLen, 2)
+	c.Assert(spec.Snippets(), testutil.Contains, `# rootless-container
+KERNEL=="fuse", TAG+="snap_consumer_app"`)
+	c.Assert(spec.Snippets(), testutil.Contains, fmt.Sprintf(`TAG=="snap_consumer_app", SUBSYSTEM!="module", SUBSYSTEM!="subsystem", RUN+="%v/snap-device-helper $env{ACTION} snap_consumer_app $devpath $major:$minor"`, dirs.DistroLibExecDir))
 }
 
 func (s *RootlessContainerInterfaceSuite) TestSeccompSpec(c *C) {

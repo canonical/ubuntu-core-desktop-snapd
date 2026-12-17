@@ -85,6 +85,10 @@ owner @{PROC}/@{pid}/task/@{tid}/attr/apparmor/exec w,
 ptrace (trace,read) peer=snap.@{SNAP_INSTANCE_NAME}.*//container,
 signal peer=snap.@{SNAP_INSTANCE_NAME}.*//container,
 mount fstype=overlay,tmpfs,proc,sysfs,devpts,mqueue,cgroup2 -> @{HOME}/snap/@{SNAP_INSTANCE_NAME}/**,
+# fuse-overlayfs direct-mounts from the rootless user namespace; keep the
+# fstype exact.
+mount fstype=fuse.fuse-overlayfs -> @{HOME}/snap/@{SNAP_INSTANCE_NAME}/**,
+mount fstype=fuse.fuse-overlayfs -> /run/user/[0-9]*/snap.@{SNAP_INSTANCE_NAME}/**,
 mount options in (rw,rbind,rprivate,private,rshared,remount,bind,move,runbindable,nosuid,nodev,noexec,ro,relatime,strictatime) -> @{HOME}/snap/@{SNAP_INSTANCE_NAME}/**,
 mount options in (rw,rbind,rprivate,private,rshared,remount,bind,move,runbindable,nosuid,nodev,noexec,ro,relatime,strictatime) -> /run/user/[0-9]*/snap.@{SNAP_INSTANCE_NAME}/**,
 mount fstype=tmpfs options=(ro,nosuid,nodev,noexec) -> /tmp/,
@@ -95,6 +99,7 @@ umount /run/user/[0-9]*/snap.@{SNAP_INSTANCE_NAME}/**,
 umount /,
 pivot_root @{HOME}/snap/@{SNAP_INSTANCE_NAME}/**,
 pivot_root /tmp/,
+/dev/fuse rw,
 /dev/net/tun rw,
 @{PROC}/sys/net/ipv4/tcp_syn_retries r,
 @{PROC}/sys/net/ipv4/tcp_syn_linear_timeouts r,
@@ -202,5 +207,6 @@ func init() {
 		implicitOnClassic:    true,
 		baseDeclarationPlugs: rootlessContainerBaseDeclarationPlugs,
 		baseDeclarationSlots: rootlessContainerBaseDeclarationSlots,
+		connectedPlugUDev:    []string{`KERNEL=="fuse"`},
 	}})
 }
