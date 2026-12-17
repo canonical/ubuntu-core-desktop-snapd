@@ -33,6 +33,7 @@ import (
 
 	"github.com/snapcore/snapd/dirs"
 	"github.com/snapcore/snapd/interfaces"
+	"github.com/snapcore/snapd/interfaces/builtin"
 	"github.com/snapcore/snapd/interfaces/ifacetest"
 	"github.com/snapcore/snapd/interfaces/seccomp"
 	"github.com/snapcore/snapd/osutil"
@@ -388,6 +389,168 @@ func (s *backendSuite) TestRealDefaultTemplateIsNormallyUsed(c *C) {
 		"setresuid\n", // this is not random
 	} {
 		c.Assert(string(data), testutil.Contains, line)
+	}
+	// Template control markers never leak into generated profiles.
+	c.Assert(string(data), Not(testutil.Contains), "snapd-template-omit-file-mode-denies")
+	// The default profile keeps all file-mode deny rules, including creat
+	// and mknod.
+	for _, line := range defaultFileModeDenyRules {
+		c.Assert(string(data), testutil.Contains, line)
+	}
+	for _, line := range keptSetuidDenyRules {
+		c.Assert(string(data), testutil.Contains, line)
+	}
+}
+
+var defaultFileModeDenyRules = []string{
+	"~chmod - |S_ISUID\n",
+	"~fchmod - |S_ISUID\n",
+	"~fchmodat - - |S_ISUID\n",
+	"~fchmodat2 - - |S_ISUID -\n",
+	"~chmod - |S_ISGID\n",
+	"~fchmod - |S_ISGID\n",
+	"~fchmodat - - |S_ISGID\n",
+	"~fchmodat2 - - |S_ISGID -\n",
+	"~openat2\n",
+	"~open - |O_CREAT |S_ISUID\n",
+	"~openat - - |O_CREAT |S_ISUID\n",
+	"~open - |O_CREAT |S_ISGID\n",
+	"~openat - - |O_CREAT |S_ISGID\n",
+	"~open - |O_TMPFILE |S_ISUID\n",
+	"~openat - - |O_TMPFILE |S_ISUID\n",
+	"~open - |O_TMPFILE |S_ISGID\n",
+	"~openat - - |O_TMPFILE |S_ISGID\n",
+}
+
+var keptSetuidDenyRules = []string{
+	"~creat - |S_ISUID\n",
+	"~creat - |S_ISGID\n",
+	"~mknod - |S_ISUID\n",
+	"~mknodat - - |S_ISUID\n",
+	"~mknod - |S_ISGID\n",
+	"~mknodat - - |S_ISGID\n",
+}
+
+var rootlessContainerSeccompAllowRules = []string{
+	"\nsched_setaffinity - 0 -\n",
+	"\nopenat2\n",
+	"\nptrace\n",
+	"\nmount\n",
+	"\numount2\n",
+	"\npivot_root\n",
+	"\nsetns\n",
+	"\nsetgroups\n",
+	"\nsetgroups32\n",
+	"\nfchown\n",
+	"\nfchown32\n",
+	"\nfchownat\n",
+	"\nlchown\n",
+	"\nlchown32\n",
+	"\nchown\n",
+	"\nchown32\n",
+	"\nmknod\n",
+	"\nmknodat\n",
+	"\nsethostname\n",
+	"\nsetdomainname\n",
+	"\npidfd_send_signal\n",
+}
+
+func (s *backendSuite) setupRootlessContainerTestRepo(c *C) *interfaces.SnapAppSet {
+	for _, name := range []string{"userns", "rootless-container"} {
+		var found interfaces.Interface
+		for _, iface := range builtin.Interfaces() {
+			if iface.Name() == name {
+				found = iface
+				break
+			}
+		}
+		c.Assert(found, NotNil, Commentf("interface %q not registered", name))
+		c.Assert(s.Repo.AddInterface(found), IsNil)
+	}
+
+	const consumerYaml = `
+name: consumer
+version: 1
+plugs:
+  userns:
+    interface: userns
+  rootless-container:
+    interface: rootless-container
+apps:
+  userns-app:
+    plugs: [userns]
+  container-app:
+    plugs: [rootless-container]
+  plain-app:
+`
+	const coreYaml = `
+name: core
+version: 0
+type: os
+slots:
+  userns:
+    interface: userns
+  rootless-container:
+    interface: rootless-container
+`
+	consumerSet := s.AddSnap(c, "", consumerYaml, 0)
+	s.AddSnap(c, "", coreYaml, 0)
+
+	for _, ifaceName := range []string{"userns", "rootless-container"} {
+		_, err := s.Repo.Connect(&interfaces.ConnRef{
+			PlugRef: interfaces.PlugRef{Snap: "consumer", Name: ifaceName},
+			SlotRef: interfaces.SlotRef{Snap: "core", Name: ifaceName},
+		}, nil, nil, nil, nil, nil)
+		c.Assert(err, IsNil)
+	}
+	return consumerSet
+}
+
+func (s *backendSuite) TestRootlessContainerFileModeDeniesAndAllowAdditions(c *C) {
+	consumerSet := s.setupRootlessContainerTestRepo(c)
+	sctx := interfaces.SetupContext{Reason: interfaces.SnapSetupReasonOther}
+
+	for _, opts := range []interfaces.ConfinementOptions{{}, {DevMode: true}} {
+		err := s.Backend.Setup(consumerSet, opts, sctx, s.Repo, s.meas)
+		c.Assert(err, IsNil)
+
+		usernsProfile := filepath.Join(dirs.SnapSeccompDir, "snap.consumer.userns-app.src")
+		containerProfile := filepath.Join(dirs.SnapSeccompDir, "snap.consumer.container-app.src")
+		plainProfile := filepath.Join(dirs.SnapSeccompDir, "snap.consumer.plain-app.src")
+
+		// Plain userns consumers and apps without the interface keep all
+		// template file-mode deny rules, even in devmode.
+		for _, profile := range []string{usernsProfile, plainProfile} {
+			data, err := os.ReadFile(profile)
+			c.Assert(err, IsNil)
+			for _, line := range defaultFileModeDenyRules {
+				c.Assert(string(data), testutil.Contains, line, Commentf("profile %s (opts %#v)", profile, opts))
+			}
+			for _, line := range keptSetuidDenyRules {
+				c.Assert(string(data), testutil.Contains, line, Commentf("profile %s (opts %#v)", profile, opts))
+			}
+			c.Assert(string(data), Not(testutil.Contains), "snapd-template-omit-file-mode-denies")
+			// The rootless container allow rules must not leak to userns/plain apps.
+			c.Assert(string(data), Not(testutil.Contains), "\nopenat2\n")
+			c.Assert(string(data), Not(testutil.Contains), "\npidfd_send_signal\n")
+		}
+
+		// The rootless-container app omits exactly the file-mode deny rules
+		// and gets the tested allow additions; creat/mknod denies remain.
+		data, err := os.ReadFile(containerProfile)
+		c.Assert(err, IsNil)
+		for _, line := range defaultFileModeDenyRules {
+			c.Assert(string(data), Not(testutil.Contains), line, Commentf("profile %s (opts %#v)", containerProfile, opts))
+		}
+		for _, line := range keptSetuidDenyRules {
+			c.Assert(string(data), testutil.Contains, line, Commentf("profile %s (opts %#v)", containerProfile, opts))
+		}
+		for _, line := range rootlessContainerSeccompAllowRules {
+			c.Assert(string(data), testutil.Contains, line, Commentf("profile %s (opts %#v)", containerProfile, opts))
+		}
+		c.Assert(string(data), Not(testutil.Contains), "snapd-template-omit-file-mode-denies")
+
+		c.Assert(usernsProfile, testutil.FileContains, "\n# allow the use of clone and unshare to use new user namespaces\nclone\nunshare\n")
 	}
 }
 

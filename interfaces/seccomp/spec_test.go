@@ -107,3 +107,27 @@ func (s *specSuite) TestSpecificationIface(c *C) {
 
 	c.Assert(spec.SnippetForTag("non-existing"), Equals, "")
 }
+
+func (s *specSuite) TestSetOmitFileModeDenies(c *C) {
+	appSet, err := interfaces.NewSnapAppSet(s.plug.Snap(), nil)
+	c.Assert(err, IsNil)
+	spec := seccomp.NewSpecification(appSet)
+
+	testIface := &ifacetest.TestInterface{
+		InterfaceName: "test",
+		SecCompConnectedPlugCallback: func(spec *seccomp.Specification, plug *interfaces.ConnectedPlug, slot *interfaces.ConnectedSlot) error {
+			spec.AddSnippet("connected-plug")
+			spec.SetOmitFileModeDenies()
+			return nil
+		},
+	}
+	c.Assert(spec.AddConnectedPlug(testIface, s.plug, s.slot), IsNil)
+	c.Check(spec.OmitFileModeDeniesForTag("snap.snap1.app1"), Equals, true)
+	c.Check(spec.OmitFileModeDeniesForTag("snap.snap1.other"), Equals, false)
+	c.Check(spec.SnippetForTag("snap.snap1.app1"), Equals, "connected-plug\n")
+
+	// Calling the method without a connected plug scope is a no-op.
+	spec = seccomp.NewSpecification(appSet)
+	spec.SetOmitFileModeDenies()
+	c.Check(spec.OmitFileModeDeniesForTag("snap.snap1.app1"), Equals, false)
+}

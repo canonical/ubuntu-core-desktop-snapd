@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -1330,6 +1331,52 @@ func (s *backendSuite) TestCombineSnippets(c *C) {
 		c.Check(stat.Mode(), Equals, os.FileMode(0644))
 		s.RemoveSnap(c, snapInfo)
 	}
+}
+
+func (s *backendSuite) TestChildProfileSnippetAssembly(c *C) {
+	restore := apparmor_sandbox.MockLevel(apparmor_sandbox.Full)
+	defer restore()
+	restore = osutil.MockIsHomeUsingRemoteFS(func() (bool, error) { return false, nil })
+	defer restore()
+	restore = osutil.MockIsRootWritableOverlay(func() (string, error) { return "", nil })
+	defer restore()
+
+	s.Iface.AppArmorPermanentSlotCallback = func(spec *apparmor.Specification, slot *snap.SlotInfo) error {
+		spec.AddSnippet(`
+change_profile -> snap.@{SNAP_INSTANCE_NAME}.@{SNAP_COMMAND_NAME}//container,
+  profile container flags=(attach_disconnected,mediate_deleted) {
+    #include <abstractions/base>
+    file,
+  }
+`)
+		return nil
+	}
+	s.InstallSnap(c, interfaces.ConfinementOptions{}, "", ifacetest.SambaYamlV1, 1)
+	profilePath := filepath.Join(dirs.SnapAppArmorDir, "snap.samba.smbd")
+	data, err := os.ReadFile(profilePath)
+	c.Assert(err, IsNil)
+	// The nested child profile is inserted inside the app profile and the
+	// original template mountinfo denies stay in place.
+	c.Assert(string(data), testutil.Contains, `profile "snap.samba.smbd" flags=(attach_disconnected,mediate_deleted) {`)
+	c.Assert(string(data), testutil.Contains, "change_profile -> snap.@{SNAP_INSTANCE_NAME}.@{SNAP_COMMAND_NAME}//container,")
+	c.Assert(string(data), testutil.Contains, "  profile container flags=(attach_disconnected,mediate_deleted) {")
+	c.Assert(string(data), testutil.Contains, "deny @{PROC}/self/mountinfo r,")
+	c.Assert(string(data), testutil.Contains, "deny @{PROC}/@{pid}/mountinfo r,")
+
+	parser, err := exec.LookPath("apparmor_parser")
+	if err != nil {
+		c.Skip("apparmor_parser not available")
+	}
+	cmd := exec.Command(parser, "-QKS", profilePath)
+	out, err := cmd.CombinedOutput()
+	c.Assert(err, IsNil, Commentf("apparmor_parser failed: %s", out))
+
+	cmd = exec.Command(parser, "-QN", profilePath)
+	out, err = cmd.CombinedOutput()
+	c.Assert(err, IsNil, Commentf("apparmor_parser -N failed: %s", out))
+	names := strings.Fields(string(out))
+	c.Assert(names, testutil.DeepContains, "snap.samba.smbd")
+	c.Assert(names, testutil.DeepContains, "snap.samba.smbd//container")
 }
 
 func (s *backendSuite) TestUnconfinedFlag(c *C) {

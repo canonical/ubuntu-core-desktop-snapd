@@ -893,6 +893,7 @@ var (
 		"pwm":                       {"core", "gadget"},
 		"qualcomm-ipc-router":       {"core", "app"},
 		"raw-volume":                {"core", "gadget"},
+		"rootless-container":        {"core"},
 		"scsi-generic":              {"core"},
 		"sd-control":                {"core"},
 		"serial-port":               {"core", "gadget"},
@@ -1240,6 +1241,7 @@ func (s *baseDeclSuite) TestPlugInstallation(c *C) {
 		"polkit":                           true,
 		"polkit-agent":                     true,
 		"remoteproc":                       true,
+		"rootless-container":               true,
 		"ros-snapd-support":                true,
 		"scsi-generic":                     true,
 		"sd-control":                       true,
@@ -1298,6 +1300,18 @@ func (s *baseDeclSuite) TestPlugInstallation(c *C) {
 			}
 		}
 	}
+
+	// rootless-container is super-privileged: installation requires a
+	// snap-declaration grant, while --dangerous local installs use the
+	// minimal check and remain possible.
+	ic := s.installPlugCand(c, "rootless-container", snap.TypeApp, ``)
+	err := ic.Check()
+	c.Assert(err, ErrorMatches, `installation not allowed by "rootless-container" plug rule of interface "rootless-container"`)
+	icMin := &policy.InstallCandidateMinimalCheck{
+		Snap:            ic.Snap,
+		BaseDeclaration: s.baseDecl,
+	}
+	c.Assert(icMin.Check(), IsNil)
 }
 
 func (s *baseDeclSuite) TestConnection(c *C) {
@@ -1566,6 +1580,7 @@ func (s *baseDeclSuite) TestValidity(c *C) {
 		"polkit":                           true,
 		"polkit-agent":                     true,
 		"remoteproc":                       true,
+		"rootless-container":               true,
 		"ros-snapd-support":                true,
 		"qualcomm-ipc-router":              true,
 		"scsi-generic":                     true,

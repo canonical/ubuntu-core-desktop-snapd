@@ -295,7 +295,7 @@ func (b *Backend) deriveContent(spec *Specification, opts interfaces.Confinement
 
 		path := r.SecurityTag + ".src"
 		content[path] = &osutil.MemoryFileState{
-			Content: generateContent(opts, spec.SnippetForTag(r.SecurityTag), addSocketcall, b.versionInfo, uidGidChownSyscalls.String()),
+			Content: generateContent(opts, spec.SnippetForTag(r.SecurityTag), addSocketcall, b.versionInfo, uidGidChownSyscalls.String(), spec.OmitFileModeDeniesForTag(r.SecurityTag)),
 			Mode:    0644,
 		}
 	}
@@ -303,7 +303,34 @@ func (b *Backend) deriveContent(spec *Specification, opts interfaces.Confinement
 	return content, nil
 }
 
-func generateContent(opts interfaces.ConfinementOptions, snippetForTag string, addSocketcall bool, versionInfo seccomp.VersionInfo, uidGidChownSyscalls string) []byte {
+const (
+	templateOmitFileModeDeniesBegin = "# snapd-template-omit-file-mode-denies-begin"
+	templateOmitFileModeDeniesEnd   = "# snapd-template-omit-file-mode-denies-end"
+)
+
+// renderTemplate removes the snapd template control marker lines from the
+// seccomp template. When omitFileModeDenies is true, the marked block of
+// file-mode deny rules is omitted as well.
+func renderTemplate(template []byte, omitFileModeDenies bool) []byte {
+	var out bytes.Buffer
+	skipping := false
+	for _, line := range strings.SplitAfter(string(template), "\n") {
+		switch strings.TrimSuffix(line, "\n") {
+		case templateOmitFileModeDeniesBegin:
+			skipping = omitFileModeDenies
+			continue
+		case templateOmitFileModeDeniesEnd:
+			skipping = false
+			continue
+		}
+		if !skipping {
+			out.WriteString(line)
+		}
+	}
+	return out.Bytes()
+}
+
+func generateContent(opts interfaces.ConfinementOptions, snippetForTag string, addSocketcall bool, versionInfo seccomp.VersionInfo, uidGidChownSyscalls string, omitFileModeDenies bool) []byte {
 	var buffer bytes.Buffer
 
 	if versionInfo != "" {
@@ -323,7 +350,7 @@ func generateContent(opts interfaces.ConfinementOptions, snippetForTag string, a
 		}
 	}
 
-	buffer.Write(defaultTemplate)
+	buffer.Write(renderTemplate(defaultTemplate, omitFileModeDenies))
 	buffer.WriteString(snippetForTag)
 	buffer.WriteString(uidGidChownSyscalls)
 

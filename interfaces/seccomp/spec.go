@@ -33,6 +33,10 @@ type Specification struct {
 	// Snippets are indexed by security tag.
 	snippets     map[string][]string
 	securityTags []string
+	// omitFileModeDenies is indexed by security tag and records whether the
+	// default template rules denying setuid/setgid creation (chmod, open,
+	// openat, openat2) should be omitted for that tag.
+	omitFileModeDenies map[string]bool
 }
 
 func NewSpecification(appSet *interfaces.SnapAppSet) *Specification {
@@ -56,6 +60,30 @@ func (spec *Specification) AddSnippet(snippet string) {
 	for _, tag := range spec.securityTags {
 		spec.snippets[tag] = append(spec.snippets[tag], snippet)
 	}
+}
+
+// SetOmitFileModeDenies records that the profiles for the current security
+// tags should omit the default template deny rules for setuid/setgid file
+// creation with chmod/fchmod/fchmodat/fchmodat2, open/openat with O_CREAT or
+// O_TMPFILE, and openat2. This is intentionally narrow and is meant only for
+// a super-privileged container runtime interface; the creat and mknod
+// setuid/setgid denies are not omitted.
+func (spec *Specification) SetOmitFileModeDenies() {
+	if len(spec.securityTags) == 0 {
+		return
+	}
+	if spec.omitFileModeDenies == nil {
+		spec.omitFileModeDenies = make(map[string]bool)
+	}
+	for _, tag := range spec.securityTags {
+		spec.omitFileModeDenies[tag] = true
+	}
+}
+
+// OmitFileModeDeniesForTag returns whether the default template file mode
+// deny rules should be omitted for the given security tag.
+func (spec *Specification) OmitFileModeDeniesForTag(tag string) bool {
+	return spec.omitFileModeDenies[tag]
 }
 
 // Snippets returns a deep copy of all the added snippets.

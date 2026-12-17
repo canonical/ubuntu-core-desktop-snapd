@@ -221,6 +221,9 @@ apps:
   remoteproc:
     command: bin/run
     plugs: [ remoteproc ]
+  rootless-container:
+    command: bin/run
+    plugs: [ rootless-container ]
   screen-inhibit-control:
     command: bin/run
     plugs: [ screen-inhibit-control ]

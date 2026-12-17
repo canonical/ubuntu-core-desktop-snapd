@@ -87,15 +87,19 @@ fchmodat2
 # fchmod <fd> <mode>
 # fchmodat <fd> <path> <mode>
 # fchmodat2 <fd> <path> <mode> <flags>
+# snapd-template-omit-file-mode-denies-begin
 ~chmod - |S_ISUID
 ~fchmod - |S_ISUID
 ~fchmodat - - |S_ISUID
 ~fchmodat2 - - |S_ISUID -
+# snapd-template-omit-file-mode-denies-end
 # Deny setgid bit (S_ISGID = 0o2000) from being used.
+# snapd-template-omit-file-mode-denies-begin
 ~chmod - |S_ISGID
 ~fchmod - |S_ISGID
 ~fchmodat - - |S_ISGID
 ~fchmodat2 - - |S_ISGID -
+# snapd-template-omit-file-mode-denies-end
 
 # Daemons typically run as 'root' so allow chown to 'root'. DAC will prevent
 # non-root from chowning to root.
@@ -367,23 +371,33 @@ openat
 # Deny openat2 from being used as struct open_how is behind a pointer and it
 # may be used to pass suid/sgid mode.
 # openat2 <dirfd> <path> <how> <size>
+# snapd-template-omit-file-mode-denies-begin
 ~openat2
+# snapd-template-omit-file-mode-denies-end
 
 # Deny setuid bit (S_ISUID = 0o4000) from being used together with O_CREAT.
+# snapd-template-omit-file-mode-denies-begin
 ~open - |O_CREAT |S_ISUID
 ~openat - - |O_CREAT |S_ISUID
+# snapd-template-omit-file-mode-denies-end
 
 # Deny setgid bit (S_ISGID = 0o2000) from being used together with O_CREAT.
+# snapd-template-omit-file-mode-denies-begin
 ~open - |O_CREAT |S_ISGID
 ~openat - - |O_CREAT |S_ISGID
+# snapd-template-omit-file-mode-denies-end
 
 # Deny setuid bit from being used together with O_TMPFILE.
+# snapd-template-omit-file-mode-denies-begin
 ~open - |O_TMPFILE |S_ISUID
 ~openat - - |O_TMPFILE |S_ISUID
+# snapd-template-omit-file-mode-denies-end
 
 # Deny setgid bit from being used together with O_TMPFILE.
+# snapd-template-omit-file-mode-denies-begin
 ~open - |O_TMPFILE |S_ISGID
 ~openat - - |O_TMPFILE |S_ISGID
+# snapd-template-omit-file-mode-denies-end
 
 pause
 personality
