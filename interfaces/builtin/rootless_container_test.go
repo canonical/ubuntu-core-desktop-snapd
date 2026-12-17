@@ -216,13 +216,31 @@ func (s *RootlessContainerInterfaceSuite) TestAppArmorSpec(c *C) {
 		"    deny /sys/fs/cg[^r]*/** wklx,\n",
 		"    deny /sys/firmware/** rwklx,\n",
 		"    deny /sys/kernel/security/** rwklx,\n",
+		// Defense-in-depth denies for direct host session/system bus
+		// sockets and their /run/host mirrors inside containers.
+		"    deny /run/user/[0-9]*/bus rwklx,\n",
+		"    deny /var/run/user/[0-9]*/bus rwklx,\n",
+		"    deny /run/host/run/user/[0-9]*/bus rwklx,\n",
+		"    deny /run/host/var/run/user/[0-9]*/bus rwklx,\n",
+		"    deny /run/dbus/system_bus_socket rwklx,\n",
+		"    deny /var/run/dbus/system_bus_socket rwklx,\n",
+		"    deny /run/host/run/dbus/system_bus_socket rwklx,\n",
+		"    deny /run/host/var/run/dbus/system_bus_socket rwklx,\n",
+		// Explicit allowance for the bind-mounted filtered proxy socket.
+		"    /run/user/[0-9]*/toolbox-dbus/bus rw,\n",
+		"    unix (connect, send, receive) type=stream peer=(label=snap.@SNAP_INSTANCE_NAME.*),\n",
 	} {
 		c.Assert(snippet, testutil.Contains, line, Commentf("missing rule: %q", line))
 	}
 
-	// No D-Bus rules and no broad generic mount/umount/pivot_root rules in
-	// the parent profile.
-	c.Assert(snippet, Not(testutil.Contains), "dbus")
+	// No dbus rules anywhere and no broad generic mount/umount/pivot_root
+	// rules in the parent profile.
+	for _, line := range strings.Split(snippet, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "dbus") || strings.HasPrefix(trimmed, "deny dbus") {
+			c.Fatalf("unexpected dbus rule: %s", line)
+		}
+	}
 	parent := snippet[:strings.Index(snippet, "profile container")]
 	for _, generic := range []string{"\nmount,\n", "\numount,\n", "\npivot_root,\n"} {
 		c.Assert(parent, Not(testutil.Contains), generic)

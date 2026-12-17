@@ -107,6 +107,9 @@ func (s *UserNSInterfaceSuite) TestAppArmorSpec(c *C) {
 	c.Assert(snippet, testutil.Contains, "/var/lib/snapd/hostfs/usr/bin/newgidmap ixr,\n")
 	// The uidmap exposure must not add any mount rules to plain userns.
 	c.Assert(snippet, Not(testutil.Contains), "mount ")
+	// Plain userns gets no host bus or proxy socket grants.
+	c.Assert(snippet, Not(testutil.Contains), "/run/user/")
+	c.Assert(snippet, Not(testutil.Contains), "dbus")
 }
 
 func (s *UserNSInterfaceSuite) TestAppArmorSpecNoUserNSFeature(c *C) {

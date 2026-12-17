@@ -153,6 +153,24 @@ change_profile -> snap.@{SNAP_INSTANCE_NAME}.*//container,
     deny /sys/fs/cg[^r]*/** wklx,
     deny /sys/firmware/** rwklx,
     deny /sys/kernel/security/** rwklx,
+    # The container uses only the filtered proxy socket; never allow
+    # direct access to the host session or system bus sockets, even when
+    # the host runtime directory or host root is bind-mounted. Keep this
+    # profile free of message-bus rules.
+    deny /run/user/[0-9]*/bus rwklx,
+    deny /var/run/user/[0-9]*/bus rwklx,
+    deny /run/host/run/user/[0-9]*/bus rwklx,
+    deny /run/host/var/run/user/[0-9]*/bus rwklx,
+    deny /run/dbus/system_bus_socket rwklx,
+    deny /var/run/dbus/system_bus_socket rwklx,
+    deny /run/host/run/dbus/system_bus_socket rwklx,
+    deny /run/host/var/run/dbus/system_bus_socket rwklx,
+    # Explicit allow for the filtered proxy socket bind-mounted into the
+    # container as /run/user/<uid>/toolbox-dbus/bus. The socket is served
+    # by the same snap's toolbox daemon; the host bus paths above remain
+    # denied.
+    /run/user/[0-9]*/toolbox-dbus/bus rw,
+    unix (connect, send, receive) type=stream peer=(label=snap.@SNAP_INSTANCE_NAME.*),
   }
 `
 

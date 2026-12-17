@@ -20,6 +20,9 @@
 package builtin_test
 
 import (
+	"os/exec"
+	"strings"
+
 	. "gopkg.in/check.v1"
 
 	"github.com/snapcore/snapd/interfaces"
@@ -368,6 +371,134 @@ func (s *DbusInterfaceSuite) TestPermanentSlotAppArmorSystem(c *C) {
 
 	// verify dbus-daemon introspection rule
 	c.Check(snippet, testutil.Contains, "dbus (send)\n    bus=system\n    interface=org.freedesktop.DBus.Introspectable\n    member=Introspect\n    peer=(name=org.freedesktop.DBus, label=unconfined),\n")
+}
+
+func (s *DbusInterfaceSuite) TestPermanentSlotAppArmorSessionProxyReceiver(c *C) {
+	restore := release.MockOnClassic(false)
+	defer restore()
+
+	const proxyProviderYaml = `name: session
+version: 0
+apps:
+  provider:
+    slots: [notifications, gnome-screensaver, freedesktop-screensaver, status-notifier, system-notifications, other-session]
+slots:
+  notifications:
+    interface: dbus
+    bus: session
+    name: org.freedesktop.Notifications
+  gnome-screensaver:
+    interface: dbus
+    bus: session
+    name: org.gnome.ScreenSaver
+  freedesktop-screensaver:
+    interface: dbus
+    bus: session
+    name: org.freedesktop.ScreenSaver
+  status-notifier:
+    interface: dbus
+    bus: session
+    name: org.kde.StatusNotifierWatcher
+  system-notifications:
+    interface: dbus
+    bus: system
+    name: org.freedesktop.Notifications
+  other-session:
+    interface: dbus
+    bus: session
+    name: org.example.Other
+`
+	info := snaptest.MockInfo(c, proxyProviderYaml, nil)
+	appSet, err := interfaces.NewSnapAppSet(info, nil)
+	c.Assert(err, IsNil)
+
+	snippetFor := func(slotName string) string {
+		spec := apparmor.NewSpecification(appSet)
+		c.Assert(spec.AddPermanentSlot(s.iface, info.Slots[slotName]), IsNil)
+		return spec.SnippetForTag("snap.session.provider")
+	}
+
+	notifications := snippetFor("notifications")
+	c.Assert(notifications, testutil.Contains, "dbus (receive, send)\n    bus=session\n    path=\"/org/freedesktop/Notifications{,/**}\"\n    interface=\"org.freedesktop.Notifications{,.*}\"\n    peer=(label=snap.distrobox.toolboxd),\n")
+	c.Assert(notifications, testutil.Contains, "dbus (receive, send)\n    bus=session\n    path=\"/org/freedesktop/Notifications{,/**}\"\n    interface=org.freedesktop.DBus.Properties\n    peer=(label=snap.distrobox.toolboxd),\n")
+
+	gnomeScreenSaver := snippetFor("gnome-screensaver")
+	c.Assert(gnomeScreenSaver, testutil.Contains, "path=\"/org/gnome/ScreenSaver{,/**}\"\n    interface=\"org.gnome.ScreenSaver{,.*}\"\n    peer=(label=snap.distrobox.toolboxd),\n")
+	c.Assert(gnomeScreenSaver, testutil.Contains, "path=\"/org/gnome/ScreenSaver{,/**}\"\n    interface=org.freedesktop.DBus.Properties\n    peer=(label=snap.distrobox.toolboxd),\n")
+
+	freedesktopScreenSaver := snippetFor("freedesktop-screensaver")
+	c.Assert(freedesktopScreenSaver, testutil.Contains, "path=\"/org/freedesktop/ScreenSaver{,/**}\"\n    interface=\"org.freedesktop.ScreenSaver{,.*}\"\n    peer=(label=snap.distrobox.toolboxd),\n")
+	c.Assert(freedesktopScreenSaver, testutil.Contains, "dbus (receive, send)\n    bus=session\n    path=/ScreenSaver\n    interface=org.freedesktop.ScreenSaver\n    peer=(label=snap.distrobox.toolboxd),\n")
+	c.Assert(freedesktopScreenSaver, testutil.Contains, "dbus (receive, send)\n    bus=session\n    path=/ScreenSaver\n    interface=org.freedesktop.DBus.Properties\n    peer=(label=snap.distrobox.toolboxd),\n")
+
+	statusNotifier := snippetFor("status-notifier")
+	c.Assert(statusNotifier, testutil.Contains, "dbus (receive, send)\n    bus=session\n    path=/StatusNotifierWatcher\n    interface=org.kde.StatusNotifierWatcher\n    peer=(label=snap.distrobox.toolboxd),\n")
+	c.Assert(statusNotifier, testutil.Contains, "dbus (receive, send)\n    bus=session\n    path=/StatusNotifierWatcher\n    interface=org.freedesktop.DBus.Properties\n    peer=(label=snap.distrobox.toolboxd),\n")
+
+	// The receiver rule is session-bus only and limited to allowlisted
+	// services.
+	systemNotifications := snippetFor("system-notifications")
+	c.Assert(systemNotifications, Not(testutil.Contains), "snap.distrobox.toolboxd")
+	otherSession := snippetFor("other-session")
+	c.Assert(otherSession, Not(testutil.Contains), "snap.distrobox.toolboxd")
+}
+
+func (s *DbusInterfaceSuite) TestPermanentSlotAppArmorSessionProxyReceiverParse(c *C) {
+	parser, err := exec.LookPath("apparmor_parser")
+	if err != nil {
+		c.Skip("apparmor_parser not available")
+	}
+	restore := release.MockOnClassic(false)
+	defer restore()
+
+	const yaml = `name: session
+version: 0
+apps:
+  provider:
+    slots: [notifications, gnome-screensaver, freedesktop-screensaver, status-notifier]
+slots:
+  notifications:
+    interface: dbus
+    bus: session
+    name: org.freedesktop.Notifications
+  gnome-screensaver:
+    interface: dbus
+    bus: session
+    name: org.gnome.ScreenSaver
+  freedesktop-screensaver:
+    interface: dbus
+    bus: session
+    name: org.freedesktop.ScreenSaver
+  status-notifier:
+    interface: dbus
+    bus: session
+    name: org.kde.StatusNotifierWatcher
+`
+	info := snaptest.MockInfo(c, yaml, nil)
+	appSet, err := interfaces.NewSnapAppSet(info, nil)
+	c.Assert(err, IsNil)
+	spec := apparmor.NewSpecification(appSet)
+	for _, slotName := range []string{"notifications", "gnome-screensaver", "freedesktop-screensaver", "status-notifier"} {
+		c.Assert(spec.AddPermanentSlot(s.iface, info.Slots[slotName]), IsNil)
+	}
+	snippet := spec.SnippetForTag("snap.session.provider")
+
+	profile := `#include <tunables/global>
+@{SNAP_NAME}="session"
+@{SNAP_INSTANCE_NAME}="session"
+@{SNAP_INSTANCE_DESKTOP}="session"
+@{SNAP_COMMAND_NAME}="provider"
+@{SNAP_REVISION}="1"
+@{PROFILE_DBUS}="snap_2esession_2eprovider"
+@{INSTALL_DIR}="/{,var/lib/snapd/}snap"
+profile "snap.session.provider" flags=(attach_disconnected,mediate_deleted) {
+` + snippet + `
+}
+`
+	cmd := exec.Command(parser, "-QKS")
+	cmd.Stdin = strings.NewReader(profile)
+	out, err := cmd.CombinedOutput()
+	c.Assert(err, IsNil, Commentf("apparmor_parser failed: %s", out))
 }
 
 func (s *DbusInterfaceSuite) TestPermanentSlotDBusSession(c *C) {

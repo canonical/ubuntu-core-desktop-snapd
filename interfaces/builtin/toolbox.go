@@ -72,14 +72,121 @@ const toolboxConnectedSlotAppArmor = `
 unix (accept, send, receive) type=stream peer=(label=###PLUG_SECURITY_TAGS###),
 `
 
+// toolboxPermanentSlotAppArmor is the policy for the app bound to the
+// toolbox slot (snap.distrobox.toolboxd). That daemon runs the filtered
+// D-Bus proxy for isolated container clients. The host session bus and
+// the allowlisted session services must be reachable only from the slot
+// app; rootless-container, and the other apps in the distrobox snap
+// (distrobox, seed-import), keep no host bus policy.
+const toolboxPermanentSlotAppArmor = `
+# Description: Allow the toolbox daemon to run a filtered D-Bus proxy for
+# isolated container clients.
+
+# The proxy connects to the user's session bus. The default template
+# owns the snap's private XDG_RUNTIME_DIR, which holds the proxy socket
+# directory bind-mounted into containers.
+owner /run/user/[0-9]*/bus rw,
+
+# D-Bus daemon methods needed by xdg-dbus-proxy and filtered clients.
+# Bus name ownership methods are not granted because the proxy runs
+# without --own.
+dbus (send)
+    bus=session
+    path={/,/org/freedesktop/DBus}
+    interface=org.freedesktop.DBus
+    member={Hello,AddMatch,RemoveMatch,GetNameOwner,NameHasOwner,ListNames,ListActivatableNames,StartServiceByName,GetConnectionUnixProcessID,GetConnectionUnixUser,GetConnectionCredentials,GetId}
+    peer=(name=org.freedesktop.DBus, label=unconfined),
+
+dbus (receive)
+    bus=session
+    path=/org/freedesktop/DBus
+    interface=org.freedesktop.DBus
+    member={NameOwnerChanged,NameAcquired,NameLost}
+    peer=(name=org.freedesktop.DBus, label=unconfined),
+
+# Allowlisted session UX services the filtered proxy may forward to,
+# scoped to the verified confined session service labels.
+
+# Notifications: gnome-shell-notifications, or gnome-shell itself in
+# greeter/wizard sessions.
+dbus (send, receive)
+    bus=session
+    path=/org/freedesktop/Notifications
+    interface=org.freedesktop.Notifications
+    peer=(label="{snap.ubuntu-desktop-session.gnome-shell-notifications,snap.ubuntu-desktop-session.gnome-shell}"),
+dbus (send, receive)
+    bus=session
+    path=/org/freedesktop/Notifications
+    interface=org.freedesktop.DBus.Properties
+    peer=(label="{snap.ubuntu-desktop-session.gnome-shell-notifications,snap.ubuntu-desktop-session.gnome-shell}"),
+
+# ScreenSaver: the freedesktop proxy (gsd-screensaver-proxy) and the
+# GNOME screen saver service (gnome-shell-screensaver or shell fallback).
+dbus (send, receive)
+    bus=session
+    path={/org/freedesktop/ScreenSaver,/ScreenSaver}
+    interface=org.freedesktop.ScreenSaver
+    peer=(label=snap.ubuntu-desktop-session.gsd-screensaver-proxy),
+dbus (send, receive)
+    bus=session
+    path={/org/freedesktop/ScreenSaver,/ScreenSaver}
+    interface=org.freedesktop.DBus.Properties
+    peer=(label=snap.ubuntu-desktop-session.gsd-screensaver-proxy),
+dbus (send, receive)
+    bus=session
+    path={/org/gnome/ScreenSaver,/ScreenSaver}
+    interface=org.gnome.ScreenSaver
+    peer=(label="{snap.ubuntu-desktop-session.gnome-shell-screensaver,snap.ubuntu-desktop-session.gnome-shell}"),
+dbus (send, receive)
+    bus=session
+    path={/org/gnome/ScreenSaver,/ScreenSaver}
+    interface=org.freedesktop.DBus.Properties
+    peer=(label="{snap.ubuntu-desktop-session.gnome-shell-screensaver,snap.ubuntu-desktop-session.gnome-shell}"),
+
+# StatusNotifierWatcher registration (Ubuntu AppIndicators extension in
+# the shell).
+dbus (send)
+    bus=session
+    path=/StatusNotifierWatcher
+    interface=org.kde.StatusNotifierWatcher
+    member=RegisterStatusNotifierItem
+    peer=(label=snap.ubuntu-desktop-session.gnome-shell),
+dbus (receive)
+    bus=session
+    path=/StatusNotifierWatcher
+    interface=org.kde.StatusNotifierWatcher
+    peer=(label=snap.ubuntu-desktop-session.gnome-shell),
+dbus (send, receive)
+    bus=session
+    path=/StatusNotifierWatcher
+    interface=org.freedesktop.DBus.Properties
+    peer=(label=snap.ubuntu-desktop-session.gnome-shell),
+
+# MPRIS: only the standard player object and only unconfined players.
+dbus (send, receive)
+    bus=session
+    path=/org/mpris/MediaPlayer2
+    interface="org.mpris.MediaPlayer2{,.*}"
+    peer=(label=unconfined),
+dbus (send, receive)
+    bus=session
+    path=/org/mpris/MediaPlayer2
+    interface=org.freedesktop.DBus.Properties
+    peer=(label=unconfined),
+
+# Accept filtered D-Bus proxy clients from this snap's container child
+# profiles (snap.<instance>.<app>//container).
+unix (accept, send, receive) type=stream peer=(label=snap.@SNAP_INSTANCE_NAME.*//container),
+`
+
 // toolboxd binds a Unix domain socket with listen/accept. The default
 // seccomp template omits those calls, so the slot interface provides them
 // itself instead of requiring the slot snap to also plug network-bind (the
 // wayland slot precedent).
 //
-// No permanent slot AppArmor rule is needed: the default template already
-// grants owner access to /run/user/[0-9]*/snap.@SNAP_INSTANCE_NAME/**,
-// which includes toolbox.sock.
+// The default AppArmor template already grants owner access to
+// /run/user/[0-9]*/snap.@SNAP_INSTANCE_NAME/**, which includes
+// toolbox.sock and the proxy socket directory.
 const toolboxPermanentSlotSecComp = `
 # toolboxd binds and accepts connections on its Unix domain socket
 bind
@@ -103,6 +210,11 @@ func (iface *toolboxInterface) AppArmorConnectedPlug(spec *apparmor.Specificatio
 func (iface *toolboxInterface) AppArmorConnectedSlot(spec *apparmor.Specification, plug *interfaces.ConnectedPlug, slot *interfaces.ConnectedSlot) error {
 	snippet := strings.Replace(toolboxConnectedSlotAppArmor, "###PLUG_SECURITY_TAGS###", plug.LabelExpression(), -1)
 	spec.AddSnippet(snippet)
+	return nil
+}
+
+func (iface *toolboxInterface) AppArmorPermanentSlot(spec *apparmor.Specification, slot *snap.SlotInfo) error {
+	spec.AddSnippet(toolboxPermanentSlotAppArmor)
 	return nil
 }
 

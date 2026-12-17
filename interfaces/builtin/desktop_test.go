@@ -22,7 +22,9 @@ package builtin_test
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 
 	. "gopkg.in/check.v1"
 
@@ -137,6 +139,14 @@ func (s *DesktopInterfaceSuite) TestAppArmorSpec(c *C) {
 		"member={RegisterSession,RegisterDisplay,OpenReauthenticationChannel}\n    peer=(label=gdm),\n")
 	c.Check(spec.SnippetForTag("snap.provider.app"), testutil.Contains,
 		"member=\"Get{,All}\"\n    peer=(label=gdm),\n")
+	// The desktop slot's notification server and StatusNotifierWatcher
+	// accept the filtered container D-Bus proxy parent.
+	c.Check(spec.SnippetForTag("snap.provider.app"), testutil.Contains,
+		"member=\"{GetCapabilities,GetServerInformation,Notify,CloseNotification}\"\n    peer=(label=\"{unconfined,snap.distrobox.toolboxd}\"),\n")
+	c.Check(spec.SnippetForTag("snap.provider.app"), testutil.Contains,
+		"dbus (receive, send)\n    bus=session\n    path=/StatusNotifierWatcher\n    interface=org.kde.StatusNotifierWatcher\n    peer=(label=snap.distrobox.toolboxd),\n")
+	c.Check(spec.SnippetForTag("snap.provider.app"), testutil.Contains,
+		"dbus (receive, send)\n    bus=session\n    path={/org/gnome/ScreenSaver,/ScreenSaver}\n    interface=org.gnome.ScreenSaver\n    peer=(label=snap.distrobox.toolboxd),\n")
 	c.Assert(spec.AddConnectedSlot(s.iface, s.plug, s.appSlot), IsNil)
 	c.Check(spec.SnippetForTag("snap.provider.app"), testutil.Contains,
 		"interface=org.freedesktop.portal.*\n    path=/org/freedesktop/portal/{desktop,documents}{,/**}\n    peer=(label=\"snap.consumer.app\"),\n")
@@ -176,6 +186,38 @@ func (s *DesktopInterfaceSuite) TestAppArmorSpec(c *C) {
 	c.Assert(spec.AddPermanentSlot(s.iface, s.coreSlotInfo), IsNil)
 	c.Assert(spec.AddConnectedSlot(s.iface, s.plug, s.coreSlot), IsNil)
 	c.Assert(spec.SecurityTags(), HasLen, 0)
+}
+
+func (s *DesktopInterfaceSuite) TestAppArmorParsePermanentSlotProxyProfile(c *C) {
+	parser, err := exec.LookPath("apparmor_parser")
+	if err != nil {
+		c.Skip("apparmor_parser not available")
+	}
+	restore := release.MockOnClassic(false)
+	defer restore()
+
+	appSet, err := interfaces.NewSnapAppSet(s.appSlotInfo.Snap, nil)
+	c.Assert(err, IsNil)
+	spec := apparmor.NewSpecification(appSet)
+	c.Assert(spec.AddPermanentSlot(s.iface, s.appSlotInfo), IsNil)
+	snippet := spec.SnippetForTag("snap.provider.app")
+
+	profile := `#include <tunables/global>
+@{SNAP_NAME}="provider"
+@{SNAP_INSTANCE_NAME}="provider"
+@{SNAP_INSTANCE_DESKTOP}="provider"
+@{SNAP_COMMAND_NAME}="app"
+@{SNAP_REVISION}="1"
+@{PROFILE_DBUS}="snap_2eprovider_2eapp"
+@{INSTALL_DIR}="/{,var/lib/snapd/}snap"
+profile "snap.provider.app" flags=(attach_disconnected,mediate_deleted) {
+` + snippet + `
+}
+`
+	cmd := exec.Command(parser, "-QKS")
+	cmd.Stdin = strings.NewReader(profile)
+	out, err := cmd.CombinedOutput()
+	c.Assert(err, IsNil, Commentf("apparmor_parser failed: %s", out))
 }
 
 func (s *DesktopInterfaceSuite) TestMountSpec(c *C) {

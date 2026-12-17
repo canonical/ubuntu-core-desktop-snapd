@@ -561,14 +561,14 @@ dbus (receive)
     path=/org/freedesktop/Notifications
     interface=org.freedesktop.Notifications
     member="{GetCapabilities,GetServerInformation,Notify,CloseNotification}"
-    peer=(label=unconfined),
+    peer=(label="{unconfined,snap.distrobox.toolboxd}"),
 
 dbus (send)
     bus=session
     path=/org/freedesktop/Notifications
     interface=org.freedesktop.Notifications
-    member={ActionInvoked,NotificationClosed,NotificationReplied}
-    peer=(label=unconfined),
+    member={ActionInvoked,NotificationClosed,NotificationReplied,ActivationToken}
+    peer=(label="{unconfined,snap.distrobox.toolboxd}"),
 
 # Able to provide GTK notifications
 dbus (receive)
@@ -577,6 +577,30 @@ dbus (receive)
     interface=org.gtk.Notifications
     member="{AddNotification,RemoveNotification}"
     peer=(label=unconfined),
+
+# Allow the isolated container filtered D-Bus proxy parent to reach the
+# session services hosted by the desktop slot (StatusNotifierWatcher and
+# the shell ScreenSaver fallback).
+dbus (receive, send)
+    bus=session
+    path=/StatusNotifierWatcher
+    interface=org.kde.StatusNotifierWatcher
+    peer=(label=snap.distrobox.toolboxd),
+dbus (receive, send)
+    bus=session
+    path=/StatusNotifierWatcher
+    interface=org.freedesktop.DBus.Properties
+    peer=(label=snap.distrobox.toolboxd),
+dbus (receive, send)
+    bus=session
+    path={/org/gnome/ScreenSaver,/ScreenSaver}
+    interface=org.gnome.ScreenSaver
+    peer=(label=snap.distrobox.toolboxd),
+dbus (receive, send)
+    bus=session
+    path={/org/gnome/ScreenSaver,/ScreenSaver}
+    interface=org.freedesktop.DBus.Properties
+    peer=(label=snap.distrobox.toolboxd),
 
 # Allow registering session with GDM, necessary for screen locking
 dbus (send)

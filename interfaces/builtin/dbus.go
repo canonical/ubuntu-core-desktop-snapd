@@ -316,6 +316,74 @@ dbus (receive, send)
     peer=(label=###SLOT_SECURITY_TAGS###),
 `
 
+// dbusSessionProxyReceiverAppArmor is the receiver side of the
+// isolated-container filtered D-Bus proxy. The proxy runs as the toolbox
+// slot app (snap.distrobox.toolboxd); session services in the allowlist
+// must accept that peer on their own object path/interface so calls,
+// replies and property traffic can flow. Only session-bus slots with an
+// allowlisted service name get these rules.
+const dbusSessionProxyReceiverAppArmor = `
+# Receiver side of the isolated container filtered D-Bus proxy.
+dbus (receive, send)
+    bus=session
+    path=###DBUS_PATH###
+    interface=###DBUS_INTERFACE###
+    peer=(label=snap.distrobox.toolboxd),
+dbus (receive, send)
+    bus=session
+    path=###DBUS_PATH###
+    interface=org.freedesktop.DBus.Properties
+    peer=(label=snap.distrobox.toolboxd),
+`
+
+const dbusSessionProxyReceiverLegacyScreenSaverAppArmor = `
+# Compatibility object path used by the freedesktop ScreenSaver proxy.
+dbus (receive, send)
+    bus=session
+    path=/ScreenSaver
+    interface=org.freedesktop.ScreenSaver
+    peer=(label=snap.distrobox.toolboxd),
+dbus (receive, send)
+    bus=session
+    path=/ScreenSaver
+    interface=org.freedesktop.DBus.Properties
+    peer=(label=snap.distrobox.toolboxd),
+`
+
+const dbusSessionProxyReceiverStatusNotifierAppArmor = `
+# StatusNotifierWatcher is exported at /StatusNotifierWatcher, not at
+# the bus-name-derived path.
+dbus (receive, send)
+    bus=session
+    path=/StatusNotifierWatcher
+    interface=org.kde.StatusNotifierWatcher
+    peer=(label=snap.distrobox.toolboxd),
+dbus (receive, send)
+    bus=session
+    path=/StatusNotifierWatcher
+    interface=org.freedesktop.DBus.Properties
+    peer=(label=snap.distrobox.toolboxd),
+`
+
+// dbusSessionProxyReceiverAppArmorFor returns the receiver policy for a
+// session-bus slot whose service is in the filtered proxy allowlist.
+func dbusSessionProxyReceiverAppArmorFor(bus, name string) string {
+	if bus != "session" {
+		return ""
+	}
+	switch name {
+	case "org.freedesktop.Notifications", "org.gnome.ScreenSaver", "org.freedesktop.ScreenSaver":
+		snippet := getAppArmorSnippet(dbusSessionProxyReceiverAppArmor, bus, name)
+		if name == "org.freedesktop.ScreenSaver" {
+			snippet += dbusSessionProxyReceiverLegacyScreenSaverAppArmor
+		}
+		return snippet
+	case "org.kde.StatusNotifierWatcher":
+		return dbusSessionProxyReceiverStatusNotifierAppArmor
+	}
+	return ""
+}
+
 type dbusInterface struct{}
 
 func (iface *dbusInterface) Name() string {
@@ -488,6 +556,9 @@ func (iface *dbusInterface) AppArmorPermanentSlot(spec *apparmor.Specification, 
 	if release.OnClassic {
 		// classic-only policy
 		spec.AddSnippet(getAppArmorSnippet(dbusPermanentSlotAppArmorClassic, bus, name))
+	}
+	if proxySnippet := dbusSessionProxyReceiverAppArmorFor(bus, name); proxySnippet != "" {
+		spec.AddSnippet(proxySnippet)
 	}
 	return nil
 }

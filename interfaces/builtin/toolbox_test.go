@@ -20,6 +20,9 @@
 package builtin_test
 
 import (
+	"os/exec"
+	"strings"
+
 	. "gopkg.in/check.v1"
 
 	"github.com/snapcore/snapd/interfaces"
@@ -77,6 +80,15 @@ apps:
   slots: [toolbox]
 `
 
+const toolboxProducerScopedYaml = `name: distrobox
+version: 0
+apps:
+ toolboxd:
+  slots: [toolbox]
+ distrobox:
+ seed-import:
+`
+
 func (s *ToolboxInterfaceSuite) SetUpTest(c *C) {
 	s.plug, s.plugInfo = MockConnectedPlug(c, toolboxConsumerYaml, nil, "toolbox")
 	s.slot, s.slotInfo = MockConnectedSlot(c, toolboxProducerYaml, nil, "toolbox")
@@ -110,12 +122,50 @@ func (s *ToolboxInterfaceSuite) TestUsedSecuritySystems(c *C) {
 	c.Assert(apparmorSpec.SecurityTags(), DeepEquals, []string{"snap.distrobox.toolboxd"})
 	c.Assert(apparmorSpec.SnippetForTag("snap.distrobox.toolboxd"), testutil.Contains, `unix (accept, send, receive) type=stream peer=(label="snap.terminal.app"),`)
 
-	// no permanent slot AppArmor rules come from this interface (the
-	// default template owns the snap's private XDG_RUNTIME_DIR)
+	// permanent slot AppArmor policy is scoped to the app bound to the
+	// toolbox slot (toolboxd), which runs the filtered D-Bus proxy
 	apparmorSpec = apparmor.NewSpecification(s.slot.AppSet())
 	err = apparmorSpec.AddPermanentSlot(s.iface, s.slotInfo)
 	c.Assert(err, IsNil)
-	c.Assert(apparmorSpec.SecurityTags(), HasLen, 0)
+	c.Assert(apparmorSpec.SecurityTags(), DeepEquals, []string{"snap.distrobox.toolboxd"})
+	proxySnippet := apparmorSpec.SnippetForTag("snap.distrobox.toolboxd")
+	for _, line := range []string{
+		"owner /run/user/[0-9]*/bus rw,\n",
+		"member={Hello,AddMatch,RemoveMatch,GetNameOwner,NameHasOwner,ListNames,ListActivatableNames,StartServiceByName,GetConnectionUnixProcessID,GetConnectionUnixUser,GetConnectionCredentials,GetId}\n",
+		"member={NameOwnerChanged,NameAcquired,NameLost}\n",
+		"peer=(name=org.freedesktop.DBus, label=unconfined),\n",
+		"path=/org/freedesktop/Notifications\n    interface=org.freedesktop.Notifications\n    peer=(label=\"{snap.ubuntu-desktop-session.gnome-shell-notifications,snap.ubuntu-desktop-session.gnome-shell}\"),\n",
+		"path=/org/freedesktop/Notifications\n    interface=org.freedesktop.DBus.Properties\n    peer=(label=\"{snap.ubuntu-desktop-session.gnome-shell-notifications,snap.ubuntu-desktop-session.gnome-shell}\"),\n",
+		"path={/org/freedesktop/ScreenSaver,/ScreenSaver}\n    interface=org.freedesktop.ScreenSaver\n    peer=(label=snap.ubuntu-desktop-session.gsd-screensaver-proxy),\n",
+		"path={/org/gnome/ScreenSaver,/ScreenSaver}\n    interface=org.gnome.ScreenSaver\n    peer=(label=\"{snap.ubuntu-desktop-session.gnome-shell-screensaver,snap.ubuntu-desktop-session.gnome-shell}\"),\n",
+		"path=/StatusNotifierWatcher\n    interface=org.kde.StatusNotifierWatcher\n    member=RegisterStatusNotifierItem\n    peer=(label=snap.ubuntu-desktop-session.gnome-shell),\n",
+		"path=/org/mpris/MediaPlayer2\n    interface=\"org.mpris.MediaPlayer2{,.*}\"\n    peer=(label=unconfined),\n",
+		"unix (accept, send, receive) type=stream peer=(label=snap.@SNAP_INSTANCE_NAME.*//container),\n",
+	} {
+		c.Assert(proxySnippet, testutil.Contains, line, Commentf("missing permanent slot rule: %q", line))
+	}
+	// No bus name ownership is granted (the proxy runs without --own).
+	for _, forbidden := range []string{"RequestName", "ReleaseName", "ListQueuedOwners"} {
+		c.Assert(proxySnippet, Not(testutil.Contains), forbidden)
+	}
+	// No unconditional/broad session-bus dbus grant.
+	for _, line := range strings.Split(proxySnippet, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "dbus," || trimmed == "dbus (send, receive)," || trimmed == "dbus (receive, send)," {
+			c.Fatalf("unexpected broad dbus rule: %s", line)
+		}
+	}
+
+	// Only the app bound to the slot gets the permanent policy, not the
+	// other apps in the snap (distrobox, seed-import).
+	scopedSlot, scopedSlotInfo := MockConnectedSlot(c, toolboxProducerScopedYaml, nil, "toolbox")
+	c.Assert(scopedSlot, NotNil)
+	apparmorSpec = apparmor.NewSpecification(scopedSlot.AppSet())
+	err = apparmorSpec.AddPermanentSlot(s.iface, scopedSlotInfo)
+	c.Assert(err, IsNil)
+	c.Assert(apparmorSpec.SecurityTags(), DeepEquals, []string{"snap.distrobox.toolboxd"})
+	c.Assert(apparmorSpec.SnippetForTag("snap.distrobox.distrobox"), Equals, "")
+	c.Assert(apparmorSpec.SnippetForTag("snap.distrobox.seed-import"), Equals, "")
 
 	// permanent slots get the socket syscalls in seccomp
 	seccompSpec := seccomp.NewSpecification(s.slot.AppSet())
@@ -161,6 +211,34 @@ func (s *ToolboxInterfaceSuite) TestAppArmorSpec(c *C) {
 	c.Assert(spec.AddConnectedSlot(s.iface, plug, s.slot), IsNil)
 	c.Assert(spec.SecurityTags(), DeepEquals, []string{"snap.distrobox.toolboxd"})
 	c.Assert(spec.SnippetForTag("snap.distrobox.toolboxd"), testutil.Contains, `unix (accept, send, receive) type=stream peer=(label="snap.terminal{.app1,.app2}"),`)
+}
+
+func (s *ToolboxInterfaceSuite) TestAppArmorParsePermanentSlotProxyProfile(c *C) {
+	parser, err := exec.LookPath("apparmor_parser")
+	if err != nil {
+		c.Skip("apparmor_parser not available")
+	}
+
+	apparmorSpec := apparmor.NewSpecification(s.slot.AppSet())
+	c.Assert(apparmorSpec.AddPermanentSlot(s.iface, s.slotInfo), IsNil)
+	snippet := apparmorSpec.SnippetForTag("snap.distrobox.toolboxd")
+
+	profile := `#include <tunables/global>
+@{SNAP_NAME}="distrobox"
+@{SNAP_INSTANCE_NAME}="distrobox"
+@{SNAP_INSTANCE_DESKTOP}="distrobox"
+@{SNAP_COMMAND_NAME}="toolboxd"
+@{SNAP_REVISION}="1"
+@{PROFILE_DBUS}="snap_2edistrobox_2etoolboxd"
+@{INSTALL_DIR}="/{,var/lib/snapd/}snap"
+profile "snap.distrobox.toolboxd" flags=(attach_disconnected,mediate_deleted) {
+` + snippet + `
+}
+`
+	cmd := exec.Command(parser, "-QKS")
+	cmd.Stdin = strings.NewReader(profile)
+	out, err := cmd.CombinedOutput()
+	c.Assert(err, IsNil, Commentf("apparmor_parser failed: %s", out))
 }
 
 func (s *ToolboxInterfaceSuite) TestStaticInfo(c *C) {
