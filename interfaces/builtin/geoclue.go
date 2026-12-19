@@ -182,9 +182,30 @@ dbus (receive)
     interface=org.freedesktop.DBus.Properties
     member=PropertiesChanged,
 
+# Network connectivity state: geoclue's GNetworkMonitor uses GLib's
+# NetworkManager backend (it reads the manager properties and
+# Connectivity, and watches PropertiesChanged). Read-only only.
+dbus (send)
+    bus=system
+    path=/org/freedesktop/NetworkManager{,/**}
+    interface=org.freedesktop.DBus.Properties
+    member={Get,GetAll},
+dbus (send)
+    bus=system
+    path=/org/freedesktop/NetworkManager
+    interface=org.freedesktop.NetworkManager
+    member=GetConnectivity,
+dbus (receive)
+    bus=system
+    path=/org/freedesktop/NetworkManager{,/**}
+    interface=org.freedesktop.DBus.Properties
+    member=PropertiesChanged,
+
 # Network NMEA data source: service discovery through Avahi. The
 # browser objects live on Avahi's unique connection, so these rules
-# must not constrain the peer label either.
+# must not constrain the peer label either. The Avahi side's receive
+# rules come from the avahi-observe plug connected on the geoclue
+# snap (see build.sh's geoclue:avahi-observe connection).
 dbus (send)
     bus=system
     path=/**

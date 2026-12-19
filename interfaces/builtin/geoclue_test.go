@@ -157,6 +157,9 @@ func (s *GeoclueInterfaceSuite) TestAppArmorSpec(c *C) {
 	c.Assert(spec.SnippetForTag("snap.producer.app"), testutil.Contains, `/fi/w1/wpa_supplicant1{,/**}`)
 	c.Assert(spec.SnippetForTag("snap.producer.app"), testutil.Contains, `/org/freedesktop/ModemManager1{,/**}`)
 	c.Assert(spec.SnippetForTag("snap.producer.app"), testutil.Contains, `path=/org/freedesktop/GeoClue2/Agent`)
+	// NetworkManager connectivity (GNetworkMonitor's NM backend)
+	c.Assert(spec.SnippetForTag("snap.producer.app"), testutil.Contains, `path=/org/freedesktop/NetworkManager{,/**}`)
+	c.Assert(spec.SnippetForTag("snap.producer.app"), testutil.Contains, `member=GetConnectivity,`)
 	// the config
 	c.Assert(spec.SnippetForTag("snap.producer.app"), testutil.Contains, `/etc/geoclue/** r,`)
 }
