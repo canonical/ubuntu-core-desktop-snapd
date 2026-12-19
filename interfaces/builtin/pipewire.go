@@ -41,6 +41,66 @@ const pipewireBaseDeclarationSlots = `
       on-classic: false
 `
 
+const pipewireRealtimeKitAppArmor = `
+# RTKit real-time scheduling: the PipeWire stack and its clients ask
+# rtkit-daemon (unconfined, base-hosted) for realtime/high-priority
+# threads. RTKit enforces its own polkit policy. The name-only send
+# rule covers D-Bus activation before the daemon has an owner.
+dbus (send)
+    bus=system
+    path=/org/freedesktop/RealtimeKit1
+    interface={org.freedesktop.DBus.Properties,org.freedesktop.RealtimeKit1}
+    peer=(name=org.freedesktop.RealtimeKit1),
+dbus (send)
+    bus=system
+    path=/org/freedesktop/RealtimeKit1
+    interface=org.freedesktop.DBus.Properties
+    member={Get,GetAll}
+    peer=(label=unconfined),
+dbus (send)
+    bus=system
+    path=/org/freedesktop/RealtimeKit1
+    interface=org.freedesktop.RealtimeKit1
+    member={MakeThreadHighPriority,MakeThreadHighPriorityWithPID,MakeThreadRealtime,MakeThreadRealtimeWithPID}
+    peer=(label=unconfined),
+`
+
+const pipewirePortalRealtimeClientAppArmor = `
+# xdg-desktop-portal Realtime portal: the PipeWire daemons ask the
+# portal frontend for realtime/high-priority threads. The name-only
+# send rules cover D-Bus activation before the portal has an owner.
+dbus (send)
+    bus=session
+    path=/org/freedesktop/portal/desktop
+    interface={org.freedesktop.DBus.Properties,org.freedesktop.portal.Realtime}
+    peer=(name=org.freedesktop.portal.Desktop),
+dbus (receive, send)
+    bus=session
+    path=/org/freedesktop/portal/desktop
+    interface=org.freedesktop.DBus.Properties
+    peer=(label="{snap.ubuntu-desktop-session.xdg-desktop-portal,unconfined}"),
+dbus (receive, send)
+    bus=session
+    path=/org/freedesktop/portal/desktop
+    interface=org.freedesktop.portal.Realtime
+    peer=(label="{snap.ubuntu-desktop-session.xdg-desktop-portal,unconfined}"),
+`
+
+const pipewirePortalRealtimeServerAppArmor = `
+# xdg-desktop-portal Realtime portal server side: the portal (which
+# plugs pipewire) accepts realtime requests from the PipeWire daemons.
+dbus (receive, send)
+    bus=session
+    path=/org/freedesktop/portal/desktop
+    interface=org.freedesktop.DBus.Properties
+    peer=(label=###SLOT_SECURITY_TAGS###),
+dbus (receive, send)
+    bus=session
+    path=/org/freedesktop/portal/desktop
+    interface=org.freedesktop.portal.Realtime
+    peer=(label=###SLOT_SECURITY_TAGS###),
+`
+
 const pipewireConnectedPlugAppArmor = `
 owner /run/user/[0-9]*/ r,
 owner /run/user/[0-9]*/pipewire-[0-9] rw,
@@ -103,7 +163,10 @@ type pipewireInterface struct {
 
 func (iface *pipewireInterface) AppArmorConnectedPlug(spec *apparmor.Specification, plug *interfaces.ConnectedPlug, slot *interfaces.ConnectedSlot) error {
 	spec.AddSnippet(pipewireConnectedPlugAppArmor)
+	spec.AddSnippet(pipewireRealtimeKitAppArmor)
+	slotLabel := "unconfined"
 	if !implicitSystemConnectedSlot(slot) {
+		slotLabel = slot.LabelExpression()
 		old := "###SLOT_SECURITY_TAGS###"
 		new := "snap." + slot.Snap().InstanceName() // forms the snap-instance-specific subdirectory name of /run/user/*/ used for XDG_RUNTIME_DIR
 		snippet := strings.Replace(pipewireConnectedPlugAppArmorCore, old, new, -1)
@@ -112,11 +175,16 @@ func (iface *pipewireInterface) AppArmorConnectedPlug(spec *apparmor.Specificati
 		snippet = strings.Replace(snippet, old2, new2, -1)
 		spec.AddSnippet(snippet)
 	}
+	portal := strings.Replace(pipewirePortalRealtimeServerAppArmor,
+		"###SLOT_SECURITY_TAGS###", slotLabel, -1)
+	spec.AddSnippet(portal)
 	return nil
 }
 
 func (iface *pipewireInterface) AppArmorPermanentSlot(spec *apparmor.Specification, slot *snap.SlotInfo) error {
 	spec.AddSnippet(pipewirePermanentSlotAppArmor)
+	spec.AddSnippet(pipewireRealtimeKitAppArmor)
+	spec.AddSnippet(pipewirePortalRealtimeClientAppArmor)
 	return nil
 }
 

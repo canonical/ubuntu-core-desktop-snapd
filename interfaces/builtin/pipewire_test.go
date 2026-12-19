@@ -146,6 +146,11 @@ func (s *pipewireInterfaceSuite) TestAppArmor(c *C) {
 	c.Assert(spec.SnippetForTag("snap.consumer.app"), testutil.Contains, "owner /run/user/[0-9]*/snap.pipewire/pipewire-[0-9] rw,\n")
 	c.Assert(spec.SnippetForTag("snap.consumer.app"), testutil.Contains, "owner /run/user/[0-9]*/pipewire-[0-9] rw,\n")
 	c.Assert(spec.SnippetForTag("snap.consumer.app"), testutil.Contains, "owner /var/snap/pipewire/common/pipewire-[0-9] rw,\n")
+	c.Assert(spec.SnippetForTag("snap.consumer.app"), testutil.Contains, "interface=org.freedesktop.RealtimeKit1")
+	c.Assert(spec.SnippetForTag("snap.consumer.app"), testutil.Contains, "peer=(label=unconfined),")
+	c.Assert(spec.SnippetForTag("snap.consumer.app"), testutil.Contains, "peer=(name=org.freedesktop.RealtimeKit1),")
+	c.Assert(spec.SnippetForTag("snap.consumer.app"), testutil.Contains, "interface=org.freedesktop.portal.Realtime")
+	c.Assert(spec.SnippetForTag("snap.consumer.app"), testutil.Contains, `peer=(label="snap.pipewire.app1"),`)
 
 	// connected core slot to plug
 	spec = apparmor.NewSpecification(s.coreSlot.AppSet())
@@ -160,6 +165,10 @@ func (s *pipewireInterfaceSuite) TestAppArmor(c *C) {
 	c.Assert(spec.SnippetForTag("snap.pipewire.app1"), testutil.Contains, "peer=(name=org.freedesktop.DBus, label=unconfined),")
 	c.Assert(spec.SnippetForTag("snap.pipewire.app1"), testutil.Contains, "owner /run/user/[0-9]*/pipewire-[0-9] rwk,\n")
 	c.Assert(spec.SnippetForTag("snap.pipewire.app1"), testutil.Contains, "owner /run/user/[0-9]*/pipewire-[0-9]-manager rwk,\n")
+	c.Assert(spec.SnippetForTag("snap.pipewire.app1"), testutil.Contains, "interface=org.freedesktop.RealtimeKit1")
+	c.Assert(spec.SnippetForTag("snap.pipewire.app1"), testutil.Contains, "peer=(label=unconfined),")
+	c.Assert(spec.SnippetForTag("snap.pipewire.app1"), testutil.Contains, "interface=org.freedesktop.portal.Realtime")
+	c.Assert(spec.SnippetForTag("snap.pipewire.app1"), testutil.Contains, `peer=(label="{snap.ubuntu-desktop-session.xdg-desktop-portal,unconfined}"),`)
 }
 
 func (s *pipewireInterfaceSuite) TestAppArmorOnClassic(c *C) {
