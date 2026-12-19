@@ -211,6 +211,14 @@ func (s *NetworkManagerInterfaceSuite) TestUsedSecuritySystems(c *C) {
 	c.Assert(dbusSpec.SecurityTags(), HasLen, 0)
 }
 
+func (s *NetworkManagerInterfaceSuite) TestPermanentSlotGeoclueConnectivity(c *C) {
+	apparmorSpec := apparmor.NewSpecification(s.slot.AppSet())
+	c.Assert(apparmorSpec.AddPermanentSlot(s.iface, s.slotInfo), IsNil)
+	snippet := apparmorSpec.SnippetForTag("snap.network-manager.nm")
+	c.Assert(snippet, testutil.Contains, "member=GetConnectivity")
+	c.Assert(snippet, testutil.Contains, "peer=(label=snap.geoclue.geoclue),")
+}
+
 func (s *NetworkManagerInterfaceSuite) TestSecCompPermanentSlot(c *C) {
 	seccompSpec := seccomp.NewSpecification(s.slot.AppSet())
 	err := seccompSpec.AddPermanentSlot(s.iface, s.slotInfo)

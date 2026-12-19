@@ -280,6 +280,23 @@ dbus (receive, send)
     path=/fi/w1/wpa_supplicant1{,/**}
     interface=org.freedesktop.DBus.*
     peer=(label=unconfined),
+
+# geoclue's GNetworkMonitor uses GLib's NetworkManager backend to read
+# connectivity state (read-only). The geoclue interface carries the
+# client-side rules; the service side must accept the calls and the
+# PropertiesChanged signal deliveries.
+dbus (receive, send)
+    bus=system
+    path=/org/freedesktop/NetworkManager{,/**}
+    interface=org.freedesktop.DBus.Properties
+    member={Get,GetAll,PropertiesChanged}
+    peer=(label=snap.geoclue.geoclue),
+dbus (receive, send)
+    bus=system
+    path=/org/freedesktop/NetworkManager
+    interface=org.freedesktop.NetworkManager
+    member=GetConnectivity
+    peer=(label=snap.geoclue.geoclue),
 `
 
 const networkManagerConnectedSlotAppArmor = `
