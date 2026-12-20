@@ -202,6 +202,8 @@ func (s *ColordInterfaceSuite) TestAppArmorSpec(c *C) {
 	c.Assert(permanent, testutil.Contains, "/var/lib/colord/** rwkl,")
 	c.Assert(permanent, testutil.Contains, "/usr/share/color/icc/** r,")
 	c.Assert(permanent, testutil.Contains, "/usr/share/colord/** r,")
+	c.Assert(permanent, testutil.Contains, "/home/*/snap/*/common/.local/share/icc/** r,")
+	c.Assert(permanent, testutil.Contains, "/home/*/.local/share/icc/** r,")
 	c.Assert(permanent, testutil.Contains, "/usr/lib/**/colord-plugins/*.so mr,")
 	c.Assert(permanent, testutil.Contains, "/usr/lib/**/colord-sensors/*.so mr,")
 

@@ -179,6 +179,18 @@ dbus (send)
 /etc/colord/ r,
 /etc/colord/** r,
 
+# Clients pass user ICC profiles to the daemon by file descriptor;
+# AppArmor checks the file path on receive (file_receive). Allow the
+# canonical per-user ICC directories (real home and snap data) and
+# user-selected .icc files in non-hidden home directories.
+/home/*/snap/*/common/.local/share/icc/ r,
+/home/*/snap/*/common/.local/share/icc/** r,
+/home/*/.local/share/icc/ r,
+/home/*/.local/share/icc/** r,
+/home/*/[^s.]*.icc r,
+/home/*/{Desktop,Documents,Downloads,Pictures}/*.icc r,
+/home/*/{Desktop,Documents,Downloads,Pictures}/**/*.icc r,
+
 # Plugins and sensors are dlopen'd from the compiled-in LIBDIR paths
 # (layout-bound to the snap's copies).
 /usr/lib/**/colord-plugins/ r,
