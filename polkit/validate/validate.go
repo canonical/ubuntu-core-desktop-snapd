@@ -229,6 +229,12 @@ func validateAction(action action, seenIDs map[string]struct{}) error {
 			for _, id := range strings.Fields(value) {
 				seenIDs[id] = struct{}{}
 			}
+		case "org.freedesktop.policykit.owner":
+			// Value is a polkit identity, e.g. unix-user:colord
+			if !strings.HasPrefix(value, "unix-user:") &&
+				!strings.HasPrefix(value, "unix-group:") {
+				return fmt.Errorf("invalid value %q for annotation %q", value, annotation.Key)
+			}
 
 		default:
 			return fmt.Errorf("unsupported annotation %q", annotation.Key)

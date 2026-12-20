@@ -338,9 +338,17 @@ func (s *validateSuite) TestAnnotateElement(c *C) {
 	_, err = validateAnnotation(`<annotate/>`)
 	c.Check(err, ErrorMatches, `<annotate> elements must have a key attribute`)
 
-	// At present, only "imply" annotations are accepted
+	// Unknown annotations are rejected
 	_, err = validateAnnotation(`<annotate key="xyz">foo</annotate>`)
 	c.Check(err, ErrorMatches, `unsupported annotation "xyz"`)
+
+	// "owner" annotations carry a polkit identity
+	_, err = validateAnnotation(`<annotate key="org.freedesktop.policykit.owner">unix-user:colord</annotate>`)
+	c.Check(err, IsNil)
+	_, err = validateAnnotation(`<annotate key="org.freedesktop.policykit.owner">unix-group:colord</annotate>`)
+	c.Check(err, IsNil)
+	_, err = validateAnnotation(`<annotate key="org.freedesktop.policykit.owner">colord</annotate>`)
+	c.Check(err, ErrorMatches, `invalid value "colord" for annotation "org.freedesktop.policykit.owner"`)
 
 	// "imply" annotations take a whitespace separated list of
 	// action IDs that are returned by the validation function
