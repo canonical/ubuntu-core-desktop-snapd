@@ -169,25 +169,27 @@ dbus (send)
     member="GetIdletime"
     peer=(label=###SLOT_SECURITY_TAGS###),
 
-# Allow for color managed applications to communicate with colord
+# Allow for color managed applications to communicate with colord.
+# On Core Desktop colord is a confined provider snap (label
+# snap.colord.colord); classic hosts run it unconfined.
 dbus (receive, send)
   bus=system
   interface=org.freedesktop.ColorManager
   path=/org/freedesktop/ColorManager
   member=FindDeviceByProperty
-  peer=(label=unconfined),
+  peer=(label="{unconfined,snap.colord.colord}"),
 dbus (send)
   bus=system
   interface=org.freedesktop.DBus.Properties
   path=/org/freedesktop/ColorManager
   member="Get{,All}"
-  peer=(label=unconfined),
+  peer=(label="{unconfined,snap.colord.colord}"),
 dbus (send)
   bus=system
   interface=org.freedesktop.DBus.Properties
   path="/org/freedesktop/ColorManager/{devices,profiles}/*"
   member="Get{,All}"
-  peer=(label=unconfined),
+  peer=(label="{unconfined,snap.colord.colord}"),
 
 # Allow access to the ICC profiles in the home directory to
 # be referred to from colord
@@ -680,18 +682,20 @@ dbus (bind)
     bus=session
     name=org.gtk.Settings,
 
-# Allow the shell to communicate with colord
+# Allow the shell to communicate with colord. On Core Desktop colord
+# is a confined provider snap (label snap.colord.colord); classic hosts
+# run it unconfined.
 dbus (send, receive)
     bus=system
     path=/org/freedesktop/ColorManager{,/**}
     interface=org.freedesktop.ColorManager*
-    peer=(label=unconfined),
+    peer=(label="{unconfined,snap.colord.colord}"),
 dbus (send, receive)
     bus=system
     path=/org/freedesktop/ColorManager{,/**}
     interface=org.freedesktop.DBus.Properties
     member={Get,GetAll,PropertiesChanged}
-    peer=(label=unconfined),
+    peer=(label="{unconfined,snap.colord.colord}"),
 
 # Allow unconfined xdg-desktop-portal to communicate with impl
 # services provided by the snap.

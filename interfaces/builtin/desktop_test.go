@@ -121,6 +121,11 @@ func (s *DesktopInterfaceSuite) TestAppArmorSpec(c *C) {
 	// by a snap
 	c.Check(spec.SnippetForTag("snap.consumer.app"), testutil.Contains, "  member=\"GetIdletime\"\n    peer=(label=\"snap.provider.app\"),\n")
 
+	// colord is either the classic unconfined daemon or the confined
+	// colord provider snap on Core Desktop
+	c.Check(spec.SnippetForTag("snap.consumer.app"), testutil.Contains,
+		"member=FindDeviceByProperty\n  peer=(label=\"{unconfined,snap.colord.colord}\"),\n")
+
 	// There are UpdateNS rules to allow mounting the font directories too
 	updateNS := spec.UpdateNS()
 	c.Check(updateNS, testutil.Contains, "  # Read-only access to /usr/share/fonts\n")
@@ -139,6 +144,10 @@ func (s *DesktopInterfaceSuite) TestAppArmorSpec(c *C) {
 		"member={RegisterSession,RegisterDisplay,OpenReauthenticationChannel}\n    peer=(label=gdm),\n")
 	c.Check(spec.SnippetForTag("snap.provider.app"), testutil.Contains,
 		"member=\"Get{,All}\"\n    peer=(label=gdm),\n")
+	// The shell's colord access accepts both the classic unconfined
+	// daemon and the confined colord provider snap on Core Desktop.
+	c.Check(spec.SnippetForTag("snap.provider.app"), testutil.Contains,
+		"path=/org/freedesktop/ColorManager{,/**}\n    interface=org.freedesktop.ColorManager*\n    peer=(label=\"{unconfined,snap.colord.colord}\"),\n")
 	// The desktop slot's notification server and StatusNotifierWatcher
 	// accept the filtered container D-Bus proxy parent.
 	c.Check(spec.SnippetForTag("snap.provider.app"), testutil.Contains,

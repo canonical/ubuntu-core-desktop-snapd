@@ -214,6 +214,7 @@ func (s *baseDeclSuite) TestAutoConnectionImplicitSlotOnly(c *C) {
 
 	// these auto-connect only with an implicit slot
 	autoconnect := map[string]bool{
+		"colord":                 true,
 		"desktop":                true,
 		"screen-inhibit-control": true,
 		"upower-observe":         true,
@@ -846,6 +847,7 @@ var (
 		"bolt":                      {"app"},
 		"browser-support":           {"core"},
 		"checkbox-support":          {"core"},
+		"colord":                    {"app", "core"},
 		"content":                   {"app", "gadget", "kernel"},
 		"core-support":              {"core"},
 		"cups":                      {"app"},
@@ -1321,6 +1323,7 @@ func (s *baseDeclSuite) TestConnection(c *C) {
 	// case-by-case basis
 	noconnect := map[string]bool{
 		"content":                   true,
+		"colord":                    true,
 		"cups":                      true,
 		"custom-device":             true,
 		"desktop":                   true,
@@ -1370,6 +1373,7 @@ func (s *baseDeclSuite) TestConnectionImplicitSlotOnly(c *C) {
 
 	// these allow connect only with an implicit slot
 	autoconnect := map[string]bool{
+		"colord":                 true,
 		"desktop":                true,
 		"qualcomm-ipc-router":    true,
 		"screen-inhibit-control": true,
