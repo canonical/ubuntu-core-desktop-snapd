@@ -114,6 +114,9 @@ apps:
  grdctl:
   command: grdctl
   plugs: [systemd-user-control]
+ gnome-keyring-daemon:
+  command: keyring
+  plugs: [systemd-user-control]
  dconf-service:
   command: dconf-service
   plugs: [systemd-user-control]
@@ -175,6 +178,11 @@ slots:
 			c.Assert(remoteDesktopRules, Not(testutil.Contains), "UpdateActivationEnvironment")
 			c.Assert(remoteDesktopRules, Not(testutil.Contains), "SetEnvironment")
 		}
+
+		keyringRules := strings.Join(snippets["snap."+sessionSnap+".gnome-keyring-daemon"], "\n")
+		c.Assert(keyringRules, testutil.Contains, "owner /run/user/[0-9]*/keyring/ rw")
+		c.Assert(keyringRules, testutil.Contains, "owner /run/user/[0-9]*/keyring/** rw")
+		c.Assert(keyringRules, Not(testutil.Contains), "member=StartUnit")
 
 		dconfRules := strings.Join(snippets["snap."+sessionSnap+".dconf-service"], "\n")
 		c.Assert(dconfRules, testutil.Contains, `interface="ca.desrt.dconf{,.*}"`)

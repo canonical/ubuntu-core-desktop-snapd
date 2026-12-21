@@ -322,6 +322,13 @@ const systemdUserControlGsdA11ySettingsAppArmor = `
         peer=(label=unconfined),
     `
 
+const systemdUserControlKeyringDaemonAppArmor = `
+    # The confined Secret Service daemon joins the PAM-started daemon
+    # through the real runtime directory's keyring control socket.
+    owner /run/user/[0-9]*/keyring/ rw,
+    owner /run/user/[0-9]*/keyring/** rw,
+`
+
 const systemdUserControlRemoteDesktopAppArmor = `
     # GNOME Settings' Desktop Sharing page and grdctl inspect, start,
     # stop and enable/disable the user's gnome-remote-desktop unit.
@@ -402,6 +409,7 @@ func (iface *systemdUserControlInterface) AppArmorConnectedPlug(
 	gsdA11ySettingsTag := fmt.Sprintf("snap.%s.gsd-a11y-settings", instanceName)
 	gnomeControlCenterTag := fmt.Sprintf("snap.%s.gnome-control-center", instanceName)
 	grdctlTag := fmt.Sprintf("snap.%s.grdctl", instanceName)
+	keyringDaemonTag := fmt.Sprintf("snap.%s.gnome-keyring-daemon", instanceName)
 	dconfServiceTag := fmt.Sprintf("snap.%s.dconf-service", instanceName)
 	sessionManagerTags := map[string]struct{}{
 		gnomeSessionManagerTag:  {},
@@ -426,6 +434,9 @@ func (iface *systemdUserControlInterface) AppArmorConnectedPlug(
 		if runnable.SecurityTag == gnomeControlCenterTag ||
 			runnable.SecurityTag == grdctlTag {
 			spec.AddSnippetForTag(runnable.SecurityTag, systemdUserControlRemoteDesktopAppArmor)
+		}
+		if runnable.SecurityTag == keyringDaemonTag {
+			spec.AddSnippetForTag(runnable.SecurityTag, systemdUserControlKeyringDaemonAppArmor)
 		}
 		if runnable.SecurityTag == dconfServiceTag {
 			spec.AddSnippetForTag(runnable.SecurityTag, systemdUserControlDconfServiceAppArmor)
