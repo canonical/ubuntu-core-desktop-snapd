@@ -169,7 +169,8 @@ slots:
 
 		for _, app := range []string{"gnome-control-center", "grdctl"} {
 			remoteDesktopRules := strings.Join(snippets["snap."+sessionSnap+"."+app], "\n")
-			c.Assert(remoteDesktopRules, testutil.Contains, "member={GetUnit,GetUnitFileState,StartUnit,StopUnit,ResetFailed,EnableUnitFiles,DisableUnitFiles,EnableUnitFilesWithFlags,DisableUnitFilesWithFlags}")
+			c.Assert(remoteDesktopRules, testutil.Contains, "member={GetUnit,LoadUnit,GetUnitFileState,StartUnit,StopUnit,ResetFailed,EnableUnitFiles,DisableUnitFiles,EnableUnitFilesWithFlags,DisableUnitFilesWithFlags}")
+			c.Assert(remoteDesktopRules, testutil.Contains, "path=/org/freedesktop/systemd1\n        interface=org.freedesktop.DBus.Properties")
 			c.Assert(remoteDesktopRules, testutil.Contains, "path=/org/freedesktop/systemd1/unit/**")
 			c.Assert(remoteDesktopRules, Not(testutil.Contains), "UpdateActivationEnvironment")
 			c.Assert(remoteDesktopRules, Not(testutil.Contains), "SetEnvironment")

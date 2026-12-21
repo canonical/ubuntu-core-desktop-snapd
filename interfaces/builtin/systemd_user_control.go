@@ -329,7 +329,14 @@ const systemdUserControlRemoteDesktopAppArmor = `
         bus=session
         path=/org/freedesktop/systemd1
         interface=org.freedesktop.systemd1.Manager
-        member={GetUnit,GetUnitFileState,StartUnit,StopUnit,ResetFailed,EnableUnitFiles,DisableUnitFiles,EnableUnitFilesWithFlags,DisableUnitFilesWithFlags}
+        member={GetUnit,LoadUnit,GetUnitFileState,StartUnit,StopUnit,ResetFailed,EnableUnitFiles,DisableUnitFiles,EnableUnitFilesWithFlags,DisableUnitFilesWithFlags}
+        peer=(label=unconfined),
+
+    dbus (send)
+        bus=session
+        path=/org/freedesktop/systemd1
+        interface=org.freedesktop.DBus.Properties
+        member={Get,GetAll}
         peer=(label=unconfined),
 
     dbus (send)
