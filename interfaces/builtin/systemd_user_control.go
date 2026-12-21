@@ -74,14 +74,14 @@ dbus (send, receive)
 
 dbus (send)
     bus=session
-    path=/org/freedesktop/secrets
+    path=/org/freedesktop/secrets{,/**}
     interface=org.freedesktop.DBus.Properties
     member={Get,GetAll}
     peer=(label=unconfined),
 
 dbus (send)
     bus=session
-    path=/org/freedesktop/secrets
+    path=/org/freedesktop/secrets{,/**}
     interface=org.freedesktop.DBus.Introspectable
     member=Introspect
     peer=(label=unconfined),

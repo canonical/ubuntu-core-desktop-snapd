@@ -142,6 +142,7 @@ slots:
 		otherRules := strings.Join(snippets["snap."+sessionSnap+".other"], "\n")
 		c.Assert(otherRules, testutil.Contains, "path=/org/freedesktop/secrets{,/**}")
 		c.Assert(otherRules, testutil.Contains, "interface=org.freedesktop.Secret.*")
+		c.Assert(otherRules, testutil.Contains, "path=/org/freedesktop/secrets{,/**}\n    interface=org.freedesktop.DBus.Properties")
 		c.Assert(otherRules, testutil.Contains, "peer=(label=unconfined)")
 
 		leaderTag := "snap." + sessionSnap + "." + sessionSnap
