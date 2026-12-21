@@ -64,6 +64,28 @@ const systemdUserControlConnectedPlugAppArmor = `
 dbus (receive, send)
     peer=(label="snap.@{SNAP_INSTANCE_NAME}.**"),
 
+# The login keyring is owned by the unconfined PAM-started daemon, so
+# confined session apps need explicit rules to reach the Secret Service.
+dbus (send, receive)
+    bus=session
+    path=/org/freedesktop/secrets{,/**}
+    interface=org.freedesktop.Secret.*
+    peer=(label=unconfined),
+
+dbus (send)
+    bus=session
+    path=/org/freedesktop/secrets
+    interface=org.freedesktop.DBus.Properties
+    member={Get,GetAll}
+    peer=(label=unconfined),
+
+dbus (send)
+    bus=session
+    path=/org/freedesktop/secrets
+    interface=org.freedesktop.DBus.Introspectable
+    member=Introspect
+    peer=(label=unconfined),
+
 # Allow common name-resolution calls on the session/system bus daemon
 # itself, used pervasively by GLib/GDBus (e.g. GDBusProxy) when talking
 # to any well-known D-Bus name

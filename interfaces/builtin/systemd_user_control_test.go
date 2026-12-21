@@ -139,6 +139,11 @@ slots:
 		c.Assert(spec.AddConnectedPlug(s.iface, plug, slot), IsNil)
 		snippets := spec.Snippets()
 
+		otherRules := strings.Join(snippets["snap."+sessionSnap+".other"], "\n")
+		c.Assert(otherRules, testutil.Contains, "path=/org/freedesktop/secrets{,/**}")
+		c.Assert(otherRules, testutil.Contains, "interface=org.freedesktop.Secret.*")
+		c.Assert(otherRules, testutil.Contains, "peer=(label=unconfined)")
+
 		leaderTag := "snap." + sessionSnap + "." + sessionSnap
 		leaderRules := strings.Join(snippets[leaderTag], "\n")
 		c.Assert(leaderRules, testutil.Contains, "member={GetUnit,StartUnit,ResetFailed}")
@@ -193,7 +198,7 @@ slots:
 		c.Assert(dconfRules, Not(testutil.Contains), "bus=system")
 		c.Assert(dconfRules, Not(testutil.Contains), "member=StartUnit")
 
-		otherRules := strings.Join(snippets["snap."+sessionSnap+".other"], "\n")
+		otherRules = strings.Join(snippets["snap."+sessionSnap+".other"], "\n")
 		c.Assert(otherRules, Not(testutil.Contains), "org.freedesktop.systemd1.Manager")
 		c.Assert(otherRules, Not(testutil.Contains), "org.freedesktop.systemd1/unit/")
 		c.Assert(otherRules, Not(testutil.Contains), "UpdateActivationEnvironment")
