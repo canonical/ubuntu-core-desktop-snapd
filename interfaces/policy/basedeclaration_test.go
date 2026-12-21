@@ -852,6 +852,7 @@ var (
 		"core-support":              {"core"},
 		"cups":                      {"app"},
 		"cups-control":              {"app", "core"},
+		"cups-pk-helper":            {"app"},
 		"dbus":                      {"app"},
 		"docker-support":            {"core"},
 		"desktop-launch":            {"core"},

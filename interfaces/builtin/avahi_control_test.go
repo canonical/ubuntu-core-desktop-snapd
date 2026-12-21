@@ -137,6 +137,8 @@ func (s *AvahiControlInterfaceSuite) testAppArmorSpecWithProducer(c *C,
 	c.Assert(spec.SnippetForTag("snap.producer.app"), testutil.Contains, `interface=org.freedesktop.Avahi.RecordBrowser`)
 	// control capabilities
 	c.Assert(spec.SnippetForTag("snap.producer.app"), testutil.Contains, `interface=org.freedesktop.Avahi.EntryGroup`)
+	c.Assert(spec.SnippetForTag("snap.producer.app"), testutil.Contains, "dbus (send)\n    bus=system\n    path=/Client*/EntryGroup*\n    interface=org.freedesktop.Avahi.EntryGroup\n    member=StateChanged\n    peer=(label=\"snap.consumer.app\"),")
+	c.Assert(spec.SnippetForTag("snap.producer.app"), Not(testutil.Contains), "interface=org.freedesktop.Avahi.EntryGroup\n    member=StateChanged\n    peer=(name=")
 
 	// permanent app slot
 	appSet, err = interfaces.NewSnapAppSet(slotInfo.Snap, nil)

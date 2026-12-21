@@ -76,8 +76,8 @@ const cupsControlPermanentSlotAppArmor = `
 # Allow daemon access to the color manager on the system
 dbus (receive, send)
     bus=system
-    path=/org/freedesktop/ColorManager
-    interface=org.freedesktop.ColorManager
+    path=/org/freedesktop/ColorManager{,/**}
+    interface=org.freedesktop.ColorManager*
     peer=(name=org.freedesktop.ColorManager),
 
 # Allow daemon to send notifications
@@ -116,6 +116,30 @@ dbus (receive)
     path=/org/cups/cupsd/Notifier
     interface=org.cups.cupsd.Notifier
     peer=(label=###SLOT_SECURITY_TAGS###),
+
+# The system bus socket and org.freedesktop.DBus client calls (Hello,
+# AddMatch, GetNameOwner, ...) are needed to reach the cups-pk-helper
+# admin service below.
+#include <abstractions/dbus-strict>
+
+# Allow the cups-pk-helper admin service to perform privileged CUPS
+# operations (e.g. adding printers and unlocking the Printers panel).
+# The helper exports its interface on the root object path and is D-Bus
+# activated, so match its well-known name rather than a peer label.
+dbus (send)
+    bus=system
+    path=/
+    interface=org.opensuse.CupsPkHelper.Mechanism
+    peer=(name=org.opensuse.CupsPkHelper.Mechanism),
+
+# Allow introspecting the cups-pk-helper admin service (e.g. by
+# system-config-printer) to discover its interface on the root path.
+dbus (send)
+    bus=system
+    path=/
+    interface=org.freedesktop.DBus.Introspectable
+    member=Introspect
+    peer=(name=org.opensuse.CupsPkHelper.Mechanism),
 `
 
 const cupsControlPermanentSlotSecComp = `

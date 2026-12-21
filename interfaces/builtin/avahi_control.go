@@ -52,9 +52,10 @@ dbus (receive)
 
 dbus (send)
     bus=system
+    path=/Client*/EntryGroup*
     interface=org.freedesktop.Avahi.EntryGroup
     member=StateChanged
-    peer=(name=org.freedesktop.Avahi, label=###PLUG_SECURITY_TAGS###),
+    peer=(label=###PLUG_SECURITY_TAGS###),
 `
 
 const avahiControlConnectedPlugAppArmor = `

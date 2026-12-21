@@ -20,8 +20,11 @@
 package builtin_test
 
 import (
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 
 	. "gopkg.in/check.v1"
 
@@ -119,6 +122,11 @@ func (s *cupsControlSuite) TestAppArmorSpecCore(c *C) {
 	c.Assert(spec.SecurityTags(), DeepEquals, []string{"snap.consumer.app"})
 	c.Assert(spec.SnippetForTag("snap.consumer.app"), testutil.Contains, "# Allow communicating with the cups server for printing and configuration.")
 	c.Assert(spec.SnippetForTag("snap.consumer.app"), testutil.Contains, "#include <abstractions/cups-client>")
+	c.Assert(spec.SnippetForTag("snap.consumer.app"), testutil.Contains, "#include <abstractions/dbus-strict>")
+	c.Assert(spec.SnippetForTag("snap.consumer.app"), Not(testutil.Contains), "#include <abstractions/dbus-session-strict>")
+	c.Assert(spec.SnippetForTag("snap.consumer.app"), testutil.Contains, "dbus (send)\n    bus=system\n    path=/\n    interface=org.opensuse.CupsPkHelper.Mechanism\n    peer=(name=org.opensuse.CupsPkHelper.Mechanism),")
+	c.Assert(spec.SnippetForTag("snap.consumer.app"), testutil.Contains, "dbus (send)\n    bus=system\n    path=/\n    interface=org.freedesktop.DBus.Introspectable\n    member=Introspect\n    peer=(name=org.opensuse.CupsPkHelper.Mechanism),")
+	c.Assert(spec.SnippetForTag("snap.consumer.app"), Not(testutil.Contains), "InstallPrinterDrivers")
 	c.Assert(spec.SnippetForTag("snap.consumer.app"), testutil.Contains, "peer=(label=\"snap.provider.app\"")
 	c.Assert(spec.SnippetForTag("snap.provider.app"), Not(testutil.Contains), "# Allow daemon access to create the CUPS socket")
 
@@ -129,6 +137,7 @@ func (s *cupsControlSuite) TestAppArmorSpecCore(c *C) {
 	c.Assert(spec.AddPermanentSlot(s.iface, s.providerSlotInfo), IsNil)
 	c.Assert(spec.SecurityTags(), DeepEquals, []string{"snap.provider.app"})
 	c.Assert(spec.SnippetForTag("snap.provider.app"), testutil.Contains, "# Allow daemon access to create the CUPS socket")
+	c.Assert(spec.SnippetForTag("snap.provider.app"), testutil.Contains, "dbus (receive, send)\n    bus=system\n    path=/org/freedesktop/ColorManager{,/**}\n    interface=org.freedesktop.ColorManager*\n    peer=(name=org.freedesktop.ColorManager),")
 	c.Assert(spec.SnippetForTag("snap.provider.app"), Not(testutil.Contains), "label=\"snap.consumer.app\"")
 
 	// provider to consumer on core for ConnectedSlot
@@ -152,6 +161,11 @@ func (s *cupsControlSuite) TestAppArmorSpecClassic(c *C) {
 	c.Assert(spec.SecurityTags(), DeepEquals, []string{"snap.consumer.app"})
 	c.Assert(spec.SnippetForTag("snap.consumer.app"), testutil.Contains, "# Allow communicating with the cups server for printing and configuration.")
 	c.Assert(spec.SnippetForTag("snap.consumer.app"), testutil.Contains, "#include <abstractions/cups-client>")
+	c.Assert(spec.SnippetForTag("snap.consumer.app"), testutil.Contains, "#include <abstractions/dbus-strict>")
+	c.Assert(spec.SnippetForTag("snap.consumer.app"), Not(testutil.Contains), "#include <abstractions/dbus-session-strict>")
+	c.Assert(spec.SnippetForTag("snap.consumer.app"), testutil.Contains, "dbus (send)\n    bus=system\n    path=/\n    interface=org.opensuse.CupsPkHelper.Mechanism\n    peer=(name=org.opensuse.CupsPkHelper.Mechanism),")
+	c.Assert(spec.SnippetForTag("snap.consumer.app"), testutil.Contains, "dbus (send)\n    bus=system\n    path=/\n    interface=org.freedesktop.DBus.Introspectable\n    member=Introspect\n    peer=(name=org.opensuse.CupsPkHelper.Mechanism),")
+	c.Assert(spec.SnippetForTag("snap.consumer.app"), Not(testutil.Contains), "InstallPrinterDrivers")
 	c.Assert(spec.SnippetForTag("snap.consumer.app"), testutil.Contains, "peer=(label=\"{unconfined,/usr/sbin/cupsd,cupsd}\"")
 	c.Assert(spec.SnippetForTag("snap.provider.app"), Not(testutil.Contains), "# Allow daemon access to create the CUPS socket")
 
@@ -177,6 +191,11 @@ func (s *cupsControlSuite) TestAppArmorSpecClassic(c *C) {
 	c.Assert(spec.SecurityTags(), DeepEquals, []string{"snap.consumer.app"})
 	c.Assert(spec.SnippetForTag("snap.consumer.app"), testutil.Contains, "# Allow communicating with the cups server for printing and configuration.")
 	c.Assert(spec.SnippetForTag("snap.consumer.app"), testutil.Contains, "#include <abstractions/cups-client>")
+	c.Assert(spec.SnippetForTag("snap.consumer.app"), testutil.Contains, "#include <abstractions/dbus-strict>")
+	c.Assert(spec.SnippetForTag("snap.consumer.app"), Not(testutil.Contains), "#include <abstractions/dbus-session-strict>")
+	c.Assert(spec.SnippetForTag("snap.consumer.app"), testutil.Contains, "dbus (send)\n    bus=system\n    path=/\n    interface=org.opensuse.CupsPkHelper.Mechanism\n    peer=(name=org.opensuse.CupsPkHelper.Mechanism),")
+	c.Assert(spec.SnippetForTag("snap.consumer.app"), testutil.Contains, "dbus (send)\n    bus=system\n    path=/\n    interface=org.freedesktop.DBus.Introspectable\n    member=Introspect\n    peer=(name=org.opensuse.CupsPkHelper.Mechanism),")
+	c.Assert(spec.SnippetForTag("snap.consumer.app"), Not(testutil.Contains), "InstallPrinterDrivers")
 	c.Assert(spec.SnippetForTag("snap.consumer.app"), testutil.Contains, "peer=(label=\"snap.provider.app\"")
 	c.Assert(spec.SnippetForTag("snap.provider.app"), Not(testutil.Contains), "# Allow daemon access to create the CUPS socket")
 
@@ -187,6 +206,7 @@ func (s *cupsControlSuite) TestAppArmorSpecClassic(c *C) {
 	c.Assert(spec.AddPermanentSlot(s.iface, s.providerSlotInfo), IsNil)
 	c.Assert(spec.SecurityTags(), DeepEquals, []string{"snap.provider.app"})
 	c.Assert(spec.SnippetForTag("snap.provider.app"), testutil.Contains, "# Allow daemon access to create the CUPS socket")
+	c.Assert(spec.SnippetForTag("snap.provider.app"), testutil.Contains, "dbus (receive, send)\n    bus=system\n    path=/org/freedesktop/ColorManager{,/**}\n    interface=org.freedesktop.ColorManager*\n    peer=(name=org.freedesktop.ColorManager),")
 	c.Assert(spec.SnippetForTag("snap.provider.app"), Not(testutil.Contains), "label=\"snap.consumer.app\"")
 
 	// provider to consumer on classic for ConnectedSlot
@@ -196,6 +216,49 @@ func (s *cupsControlSuite) TestAppArmorSpecClassic(c *C) {
 	c.Assert(spec.AddConnectedSlot(s.iface, s.plug, s.providerSlot), IsNil)
 	c.Assert(spec.SecurityTags(), DeepEquals, []string{"snap.provider.app"})
 	c.Assert(spec.SnippetForTag("snap.provider.app"), testutil.Contains, "peer=(label=\"snap.consumer.app\"")
+}
+
+func (s *cupsControlSuite) TestAppArmorParseSnippets(c *C) {
+	parser, err := exec.LookPath("apparmor_parser")
+	if err != nil {
+		c.Skip("apparmor_parser not available")
+	}
+
+	parse := func(snippet string) error {
+		profile := `#include <tunables/global>
+@{SNAP_NAME}="consumer"
+@{SNAP_INSTANCE_NAME}="consumer"
+@{SNAP_INSTANCE_DESKTOP}="consumer"
+@{SNAP_COMMAND_NAME}="app"
+@{SNAP_REVISION}="1"
+@{PROFILE_DBUS}="snap_2econsumer_2eapp"
+@{INSTALL_DIR}="/{,var/lib/snapd/}snap"
+profile "snap.consumer.app" flags=(attach_disconnected,mediate_deleted) {
+` + snippet + `
+}
+`
+		cmd := exec.Command(parser, "-QKS")
+		cmd.Stdin = strings.NewReader(profile)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			return fmt.Errorf("apparmor_parser failed: %s", out)
+		}
+		return nil
+	}
+
+	// connected plug snippet (provider slot label substituted)
+	appSet, err := interfaces.NewSnapAppSet(s.plug.Snap(), nil)
+	c.Assert(err, IsNil)
+	spec := apparmor.NewSpecification(appSet)
+	c.Assert(spec.AddConnectedPlug(s.iface, s.plug, s.providerSlot), IsNil)
+	c.Assert(parse(spec.SnippetForTag("snap.consumer.app")), IsNil)
+
+	// permanent slot snippet
+	appSet, err = interfaces.NewSnapAppSet(s.providerSlotInfo.Snap, nil)
+	c.Assert(err, IsNil)
+	spec = apparmor.NewSpecification(appSet)
+	c.Assert(spec.AddPermanentSlot(s.iface, s.providerSlotInfo), IsNil)
+	c.Assert(parse(spec.SnippetForTag("snap.provider.app")), IsNil)
 }
 
 func (s *cupsControlSuite) TestSecCompSpecCore(c *C) {
