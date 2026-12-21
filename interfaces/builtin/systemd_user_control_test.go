@@ -108,6 +108,12 @@ apps:
  gsd-a11y-settings:
   command: gsd
   plugs: [systemd-user-control]
+ gnome-control-center:
+  command: g-c-c
+  plugs: [systemd-user-control]
+ grdctl:
+  command: grdctl
+  plugs: [systemd-user-control]
  dconf-service:
   command: dconf-service
   plugs: [systemd-user-control]
@@ -160,6 +166,14 @@ slots:
 		c.Assert(a11yRules, testutil.Contains, "path=/org/freedesktop/systemd1/unit/**")
 		c.Assert(a11yRules, testutil.Contains, "member=RegisterClient")
 		c.Assert(a11yRules, Not(testutil.Contains), "member=UpdateActivationEnvironment")
+
+		for _, app := range []string{"gnome-control-center", "grdctl"} {
+			remoteDesktopRules := strings.Join(snippets["snap."+sessionSnap+"."+app], "\n")
+			c.Assert(remoteDesktopRules, testutil.Contains, "member={GetUnit,GetUnitFileState,StartUnit,StopUnit,ResetFailed,EnableUnitFiles,DisableUnitFiles,EnableUnitFilesWithFlags,DisableUnitFilesWithFlags}")
+			c.Assert(remoteDesktopRules, testutil.Contains, "path=/org/freedesktop/systemd1/unit/**")
+			c.Assert(remoteDesktopRules, Not(testutil.Contains), "UpdateActivationEnvironment")
+			c.Assert(remoteDesktopRules, Not(testutil.Contains), "SetEnvironment")
+		}
 
 		dconfRules := strings.Join(snippets["snap."+sessionSnap+".dconf-service"], "\n")
 		c.Assert(dconfRules, testutil.Contains, `interface="ca.desrt.dconf{,.*}"`)

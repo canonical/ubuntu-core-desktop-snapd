@@ -322,6 +322,31 @@ const systemdUserControlGsdA11ySettingsAppArmor = `
         peer=(label=unconfined),
     `
 
+const systemdUserControlRemoteDesktopAppArmor = `
+    # GNOME Settings' Desktop Sharing page and grdctl inspect, start,
+    # stop and enable/disable the user's gnome-remote-desktop unit.
+    dbus (send)
+        bus=session
+        path=/org/freedesktop/systemd1
+        interface=org.freedesktop.systemd1.Manager
+        member={GetUnit,GetUnitFileState,StartUnit,StopUnit,ResetFailed,EnableUnitFiles,DisableUnitFiles,EnableUnitFilesWithFlags,DisableUnitFilesWithFlags}
+        peer=(label=unconfined),
+
+    dbus (send)
+        bus=session
+        path=/org/freedesktop/systemd1/unit/**
+        interface=org.freedesktop.DBus.Properties
+        member={Get,GetAll}
+        peer=(label=unconfined),
+
+    dbus (receive)
+        bus=session
+        path=/org/freedesktop/systemd1/unit/**
+        interface=org.freedesktop.DBus.Properties
+        member=PropertiesChanged
+        peer=(label=unconfined),
+`
+
 const systemdUserControlDconfServiceAppArmor = `
     # dconf-service serves the session's dconf database on the session
     # bus. Its per-connection dbus-dconf snippets name only the connected
@@ -368,6 +393,8 @@ func (iface *systemdUserControlInterface) AppArmorConnectedPlug(
 	plasmaSessionManagerTag := fmt.Sprintf("snap.%s.plasma-desktop-session", instanceName)
 	plasmaKWinTag := fmt.Sprintf("snap.%s.plasma-kwin-wayland", instanceName)
 	gsdA11ySettingsTag := fmt.Sprintf("snap.%s.gsd-a11y-settings", instanceName)
+	gnomeControlCenterTag := fmt.Sprintf("snap.%s.gnome-control-center", instanceName)
+	grdctlTag := fmt.Sprintf("snap.%s.grdctl", instanceName)
 	dconfServiceTag := fmt.Sprintf("snap.%s.dconf-service", instanceName)
 	sessionManagerTags := map[string]struct{}{
 		gnomeSessionManagerTag:  {},
@@ -388,6 +415,10 @@ func (iface *systemdUserControlInterface) AppArmorConnectedPlug(
 		}
 		if runnable.SecurityTag == gsdA11ySettingsTag {
 			spec.AddSnippetForTag(runnable.SecurityTag, systemdUserControlGsdA11ySettingsAppArmor)
+		}
+		if runnable.SecurityTag == gnomeControlCenterTag ||
+			runnable.SecurityTag == grdctlTag {
+			spec.AddSnippetForTag(runnable.SecurityTag, systemdUserControlRemoteDesktopAppArmor)
 		}
 		if runnable.SecurityTag == dconfServiceTag {
 			spec.AddSnippetForTag(runnable.SecurityTag, systemdUserControlDconfServiceAppArmor)
