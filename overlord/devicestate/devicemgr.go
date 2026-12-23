@@ -2065,7 +2065,14 @@ func (m *DeviceManager) ensureExtraSnapdKernelCommandLineFragmentsApplied() erro
 	logger.Trace("ensure", "manager", "DeviceManager", "func", "ensureExtraSnapdKernelCommandLineFragmentsApplied")
 
 	if _, err := m.applyPendingExtraSnapdKernelCommandLineFragments(); err != nil {
-		logger.Noticef("cannot apply extra snapd kernel command line fragments: %v", err)
+		var conflict *snapstate.ChangeConflictError
+		if errors.As(err, &conflict) {
+			// Another change that needs to run exclusively is in progress,
+			// retry on the next ensure.
+			logger.Noticef("cannot apply extra snapd kernel command line fragments: %v", err)
+			return nil
+		}
+		return err
 	}
 	return nil
 }

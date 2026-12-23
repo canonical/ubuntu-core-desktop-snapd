@@ -3663,7 +3663,7 @@ func (s *bootKernelCommandLineSuite) TestCommandLineUpdateNonUC20(c *C) {
 		{"cmdline.extra", "foo"},
 	})
 
-	reboot, err := boot.UpdateCommandLineForGadgetComponent(nonUC20dev, sf, "")
+	reboot, err := boot.UpdateCommandLineForGadgetComponent(nonUC20dev, sf, "", false)
 	c.Assert(err, ErrorMatches, `internal error: command line component cannot be updated on pre-UC20 devices`)
 	c.Assert(reboot, Equals, false)
 }
@@ -3679,7 +3679,7 @@ func (s *bootKernelCommandLineSuite) TestCommandLineUpdateUC20NotManagedBootload
 	bl.SetErr = fmt.Errorf("unexpected call")
 	s.forceBootloader(bl)
 
-	reboot, err := boot.UpdateCommandLineForGadgetComponent(s.uc20dev, sf, "")
+	reboot, err := boot.UpdateCommandLineForGadgetComponent(s.uc20dev, sf, "", false)
 	c.Assert(err, IsNil)
 	c.Assert(reboot, Equals, false)
 	c.Check(bl.SetBootVarsCalls, Equals, 0)
@@ -3701,7 +3701,7 @@ volumes:
 	s.modeenvWithEncryption.CurrentKernelCommandLines = []string{"snapd_recovery_mode=run static mocked panic=-1"}
 	c.Assert(s.modeenvWithEncryption.WriteTo(""), IsNil)
 
-	reboot, err := boot.UpdateCommandLineForGadgetComponent(s.uc20dev, sf, "")
+	reboot, err := boot.UpdateCommandLineForGadgetComponent(s.uc20dev, sf, "", false)
 	c.Assert(err, IsNil)
 	c.Assert(reboot, Equals, true)
 
@@ -3753,7 +3753,7 @@ volumes:
 	c.Assert(err, IsNil)
 	s.bootloader.SetBootVarsCalls = 0
 
-	reboot, err := boot.UpdateCommandLineForGadgetComponent(s.uc20dev, sf, "")
+	reboot, err := boot.UpdateCommandLineForGadgetComponent(s.uc20dev, sf, "", false)
 	c.Assert(err, IsNil)
 	c.Assert(reboot, Equals, false)
 
@@ -3780,7 +3780,7 @@ volumes:
 		{"meta/gadget.yaml", mockGadgetYaml},
 	})
 
-	reboot, err = boot.UpdateCommandLineForGadgetComponent(s.uc20dev, sfChanged, "")
+	reboot, err = boot.UpdateCommandLineForGadgetComponent(s.uc20dev, sfChanged, "", false)
 	c.Assert(err, IsNil)
 	c.Assert(reboot, Equals, true)
 
@@ -3809,6 +3809,85 @@ volumes:
 	})
 }
 
+func (s *bootKernelCommandLineSuite) TestCommandLineUpdateUC20ForceRewriteStaleBootVars(c *C) {
+	s.stampSealedKeys(c, dirs.GlobalRootDir)
+
+	mockGadgetYaml := `
+volumes:
+  volumename:
+    bootloader: grub
+`
+	sf := snaptest.MakeTestSnapWithFiles(c, gadgetSnapYaml, [][]string{
+		{"cmdline.extra", "args from gadget"},
+		{"meta/gadget.yaml", mockGadgetYaml},
+	})
+
+	// The modeenv already records the composed command line, as after a
+	// successful boot, but the boot variables lost it.
+	s.modeenvWithEncryption.CurrentKernelCommandLines = []string{
+		"snapd_recovery_mode=run static mocked panic=-1 args from gadget",
+	}
+	c.Assert(s.modeenvWithEncryption.WriteTo(""), IsNil)
+	err := s.bootloader.SetBootVars(map[string]string{
+		"snapd_full_cmdline_args": "stale",
+	})
+	c.Assert(err, IsNil)
+	s.bootloader.SetBootVarsCalls = 0
+
+	// Without the force flag the stale boot variables are left alone.
+	reboot, err := boot.UpdateCommandLineForGadgetComponent(s.uc20dev, sf, "", false)
+	c.Assert(err, IsNil)
+	c.Check(reboot, Equals, false)
+	c.Check(s.bootloader.SetBootVarsCalls, Equals, 0)
+
+	// Forcing the write repairs them without another reseal.
+	reboot, err = boot.UpdateCommandLineForGadgetComponent(s.uc20dev, sf, "", true)
+	c.Assert(err, IsNil)
+	c.Check(reboot, Equals, true)
+	c.Check(s.resealCalls, Equals, 0)
+	c.Check(s.bootloader.SetBootVarsCalls, Equals, 1)
+
+	args, err := s.bootloader.GetBootVars("snapd_extra_cmdline_args", "snapd_full_cmdline_args")
+	c.Assert(err, IsNil)
+	c.Check(args, DeepEquals, map[string]string{
+		"snapd_extra_cmdline_args": "",
+		"snapd_full_cmdline_args":  "static mocked panic=-1 args from gadget",
+	})
+}
+
+func (s *bootKernelCommandLineSuite) TestCommandLineUpdateUC20ForceRewriteMissingBootVars(c *C) {
+	s.stampSealedKeys(c, dirs.GlobalRootDir)
+
+	mockGadgetYaml := `
+volumes:
+  volumename:
+    bootloader: grub
+`
+	sf := snaptest.MakeTestSnapWithFiles(c, gadgetSnapYaml, [][]string{
+		{"cmdline.extra", "args from gadget"},
+		{"meta/gadget.yaml", mockGadgetYaml},
+	})
+
+	s.modeenvWithEncryption.CurrentKernelCommandLines = []string{
+		"snapd_recovery_mode=run static mocked panic=-1 args from gadget",
+	}
+	c.Assert(s.modeenvWithEncryption.WriteTo(""), IsNil)
+	// Reading the boot variables fails as if the grubenv was missing.
+	s.bootloader.GetErr = fmt.Errorf("grubenv is missing")
+	s.bootloader.SetBootVarsCalls = 0
+
+	reboot, err := boot.UpdateCommandLineForGadgetComponent(s.uc20dev, sf, "", true)
+	c.Assert(err, IsNil)
+	c.Check(reboot, Equals, true)
+	c.Check(s.resealCalls, Equals, 0)
+	c.Check(s.bootloader.SetBootVarsCalls, Equals, 1)
+
+	s.bootloader.GetErr = nil
+	args, err := s.bootloader.GetBootVars("snapd_extra_cmdline_args", "snapd_full_cmdline_args")
+	c.Assert(err, IsNil)
+	c.Check(args["snapd_full_cmdline_args"], Equals, "static mocked panic=-1 args from gadget")
+}
+
 func (s *bootKernelCommandLineSuite) TestCommandLineUpdateUC20UnencryptedArgsRemoved(c *C) {
 	s.stampSealedKeys(c, dirs.GlobalRootDir)
 
@@ -3833,7 +3912,7 @@ volumes:
 	c.Assert(err, IsNil)
 	s.bootloader.SetBootVarsCalls = 0
 
-	reboot, err := boot.UpdateCommandLineForGadgetComponent(s.uc20dev, sf, "")
+	reboot, err := boot.UpdateCommandLineForGadgetComponent(s.uc20dev, sf, "", false)
 	c.Assert(err, IsNil)
 	c.Assert(reboot, Equals, true)
 
@@ -3879,7 +3958,7 @@ volumes:
 
 	s.bootloader.SetErr = fmt.Errorf("set fails")
 
-	reboot, err := boot.UpdateCommandLineForGadgetComponent(s.uc20dev, sf, "")
+	reboot, err := boot.UpdateCommandLineForGadgetComponent(s.uc20dev, sf, "", false)
 	c.Assert(err, ErrorMatches, "cannot set run system kernel command line arguments: set fails")
 	c.Assert(reboot, Equals, false)
 	// set boot vars was called and failed
@@ -3923,7 +4002,7 @@ volumes:
 	})
 	defer restore()
 
-	reboot, err := boot.UpdateCommandLineForGadgetComponent(s.uc20dev, gadgetSnap, "")
+	reboot, err := boot.UpdateCommandLineForGadgetComponent(s.uc20dev, gadgetSnap, "", false)
 	c.Assert(err, ErrorMatches, "reseal fails")
 	c.Check(reboot, Equals, false)
 	c.Check(s.bootloader.SetBootVarsCalls, Equals, 0)
@@ -3961,7 +4040,7 @@ volumes:
 		{"cmdline.extra", "extra args"},
 		{"meta/gadget.yaml", mockGadgetYaml},
 	})
-	reboot, err := boot.UpdateCommandLineForGadgetComponent(s.uc20dev, sf, "")
+	reboot, err := boot.UpdateCommandLineForGadgetComponent(s.uc20dev, sf, "", false)
 	c.Assert(err, IsNil)
 	c.Assert(reboot, Equals, true)
 	c.Check(s.resealCalls, Equals, 1)
@@ -3994,7 +4073,7 @@ volumes:
 		{"cmdline.full", "full args"},
 		{"meta/gadget.yaml", mockGadgetYaml},
 	})
-	reboot, err = boot.UpdateCommandLineForGadgetComponent(s.uc20dev, sfFull, "")
+	reboot, err = boot.UpdateCommandLineForGadgetComponent(s.uc20dev, sfFull, "", false)
 	c.Assert(err, IsNil)
 	c.Assert(reboot, Equals, true)
 	c.Check(s.resealCalls, Equals, 2)
@@ -4029,7 +4108,7 @@ volumes:
 	sfNone := snaptest.MakeTestSnapWithFiles(c, gadgetSnapYaml, [][]string{
 		{"meta/gadget.yaml", mockGadgetYaml},
 	})
-	reboot, err = boot.UpdateCommandLineForGadgetComponent(s.uc20dev, sfNone, "")
+	reboot, err = boot.UpdateCommandLineForGadgetComponent(s.uc20dev, sfNone, "", false)
 
 	c.Assert(err, IsNil)
 	c.Assert(reboot, Equals, true)
@@ -4116,7 +4195,7 @@ volumes:
 	// let's panic on reseal first
 	resealPanic = true
 	c.Assert(func() {
-		boot.UpdateCommandLineForGadgetComponent(s.uc20dev, sf, "")
+		boot.UpdateCommandLineForGadgetComponent(s.uc20dev, sf, "", false)
 	}, PanicMatches, "reseal panic")
 	c.Check(s.resealCalls, Equals, 1)
 	c.Check(s.resealCommandLines, DeepEquals, [][]string{{
@@ -4153,7 +4232,7 @@ volumes:
 	resealPanic = false
 	// but panic in set
 	c.Assert(func() {
-		boot.UpdateCommandLineForGadgetComponent(s.uc20dev, sf, "")
+		boot.UpdateCommandLineForGadgetComponent(s.uc20dev, sf, "", false)
 	}, PanicMatches, "mocked reboot panic in SetBootVars")
 	c.Check(s.resealCalls, Equals, 1)
 	c.Check(s.resealCommandLines, DeepEquals, [][]string{{
@@ -4185,7 +4264,7 @@ volumes:
 	s.resealCalls = 0
 	s.resealCommandLines = nil
 	restoreBootloaderNoPanic()
-	reboot, err := boot.UpdateCommandLineForGadgetComponent(s.uc20dev, sf, "")
+	reboot, err := boot.UpdateCommandLineForGadgetComponent(s.uc20dev, sf, "", false)
 	c.Assert(err, IsNil)
 	c.Check(reboot, Equals, true)
 	c.Check(s.resealCalls, Equals, 1)
@@ -4242,7 +4321,7 @@ volumes:
 		panic("mocked reboot panic after SetBootVars")
 	}
 	c.Assert(func() {
-		boot.UpdateCommandLineForGadgetComponent(s.uc20dev, sf, "")
+		boot.UpdateCommandLineForGadgetComponent(s.uc20dev, sf, "", false)
 	}, PanicMatches, "mocked reboot panic after SetBootVars")
 	c.Check(s.resealCalls, Equals, 1)
 	c.Check(s.resealCommandLines, DeepEquals, [][]string{{
@@ -4285,7 +4364,7 @@ volumes:
 
 	// try again, as if the task handler gets to run again
 	s.resealCalls = 0
-	reboot, err := boot.UpdateCommandLineForGadgetComponent(s.uc20dev, sf, "")
+	reboot, err := boot.UpdateCommandLineForGadgetComponent(s.uc20dev, sf, "", false)
 	c.Assert(err, IsNil)
 	// nothing changed now, we already booted with the new command line
 	c.Check(reboot, Equals, false)

@@ -120,6 +120,12 @@ func (s *systemEarlyBootXKBSuite) TestGetUnsupported(c *C) {
 		bootCalls++
 		return false, nil
 	}))
+	// localed must not be needed to report an unsupported system.
+	localedCalls := 0
+	s.AddCleanup(daemon.MockEarlyBootXKBKeyboardCurrentXKBConfig(func() (*keyboard.XKBConfig, error) {
+		localedCalls++
+		return nil, errors.New("localed is not available")
+	}))
 	s.AddCleanup(daemon.MockEarlyBootXKBState(func(m *devicestate.DeviceManager) (devicestate.EarlyBootXKBState, error) {
 		return devicestate.EarlyBootXKBState{
 			Supported:         false,
@@ -133,8 +139,10 @@ func (s *systemEarlyBootXKBSuite) TestGetUnsupported(c *C) {
 	c.Check(result["state"], Equals, "unsupported")
 	c.Check(result["reason"], Equals, "early boot XKB configuration is not supported on this release")
 	c.Check(result["ready"], Equals, false)
-	// The boot configuration is not inspected on unsupported systems.
+	// The boot configuration and localed are not inspected on unsupported
+	// systems.
 	c.Check(bootCalls, Equals, 0)
+	c.Check(localedCalls, Equals, 0)
 }
 
 func (s *systemEarlyBootXKBSuite) TestGetNotSeeded(c *C) {
@@ -144,6 +152,11 @@ func (s *systemEarlyBootXKBSuite) TestGetNotSeeded(c *C) {
 	s.AddCleanup(daemon.MockEarlyBootXKBBootCommandLineHasFragment(func(fragment string) (bool, error) {
 		bootCalls++
 		return false, nil
+	}))
+	localedCalls := 0
+	s.AddCleanup(daemon.MockEarlyBootXKBKeyboardCurrentXKBConfig(func() (*keyboard.XKBConfig, error) {
+		localedCalls++
+		return nil, errors.New("localed is not available")
 	}))
 	s.AddCleanup(daemon.MockEarlyBootXKBState(func(m *devicestate.DeviceManager) (devicestate.EarlyBootXKBState, error) {
 		return devicestate.EarlyBootXKBState{Supported: true, Seeded: false}, nil
@@ -155,6 +168,7 @@ func (s *systemEarlyBootXKBSuite) TestGetNotSeeded(c *C) {
 	c.Check(result["state"], Equals, "not-seeded")
 	c.Check(result["ready"], Equals, false)
 	c.Check(bootCalls, Equals, 0)
+	c.Check(localedCalls, Equals, 0)
 }
 
 func (s *systemEarlyBootXKBSuite) TestGetPending(c *C) {
@@ -271,7 +285,7 @@ func (s *systemEarlyBootXKBSuite) TestGetChangeError(c *C) {
 	c.Check(result["reason"], Equals, "cannot reseal the TPM policy")
 }
 
-func (s *systemEarlyBootXKBSuite) TestGetChangeNotDone(c *C) {
+func (s *systemEarlyBootXKBSuite) TestGetChangeUndone(c *C) {
 	s.daemon(c)
 
 	s.AddCleanup(daemon.MockEarlyBootXKBState(func(m *devicestate.DeviceManager) (devicestate.EarlyBootXKBState, error) {
@@ -286,9 +300,56 @@ func (s *systemEarlyBootXKBSuite) TestGetChangeNotDone(c *C) {
 
 	rsp := s.get(c)
 	result := s.result(c, rsp)
-	c.Check(result["state"], Equals, "pending")
+	// A terminal undone change must not be reported as pending forever.
+	c.Check(result["state"], Equals, "error")
 	c.Check(result["ready"], Equals, false)
 	c.Check(result["change-status"], Equals, "Undone")
+}
+
+func (s *systemEarlyBootXKBSuite) TestGetChangeInProgress(c *C) {
+	s.daemon(c)
+
+	s.AddCleanup(daemon.MockEarlyBootXKBState(func(m *devicestate.DeviceManager) (devicestate.EarlyBootXKBState, error) {
+		return devicestate.EarlyBootXKBState{
+			Supported:    true,
+			Seeded:       true,
+			Fragment:     s.fragment,
+			Pending:      true,
+			ChangeID:     "42",
+			ChangeStatus: "Doing",
+		}, nil
+	}))
+
+	rsp := s.get(c)
+	result := s.result(c, rsp)
+	c.Check(result["state"], Equals, "pending")
+	c.Check(result["ready"], Equals, false)
+	c.Check(result["change-status"], Equals, "Doing")
+}
+
+func (s *systemEarlyBootXKBSuite) TestGetChangeErrorTakesPrecedenceOverBusy(c *C) {
+	s.daemon(c)
+
+	s.AddCleanup(daemon.MockEarlyBootXKBState(func(m *devicestate.DeviceManager) (devicestate.EarlyBootXKBState, error) {
+		return devicestate.EarlyBootXKBState{
+			Supported:    true,
+			Seeded:       true,
+			Fragment:     s.fragment,
+			Pending:      true,
+			Busy:         true,
+			BusyReason:   "remodeling in progress, no other changes allowed until this is done",
+			ChangeID:     "42",
+			ChangeStatus: "Error",
+			ChangeError:  "cannot reseal the TPM policy",
+		}, nil
+	}))
+
+	rsp := s.get(c)
+	result := s.result(c, rsp)
+	// A failed change is surfaced instead of being masked as busy.
+	c.Check(result["state"], Equals, "error")
+	c.Check(result["reason"], Equals, "cannot reseal the TPM policy")
+	c.Check(result["ready"], Equals, false)
 }
 
 func (s *systemEarlyBootXKBSuite) TestGetBootErrorTolerated(c *C) {
@@ -402,9 +463,14 @@ func (s *systemEarlyBootXKBSuite) TestPostSyncUnsupported(c *C) {
 
 	syncCalls := 0
 	bootCalls := 0
+	localedCalls := 0
 	s.AddCleanup(daemon.MockEarlyBootXKBBootCommandLineHasFragment(func(fragment string) (bool, error) {
 		bootCalls++
 		return false, nil
+	}))
+	s.AddCleanup(daemon.MockEarlyBootXKBKeyboardCurrentXKBConfig(func() (*keyboard.XKBConfig, error) {
+		localedCalls++
+		return nil, errors.New("localed is not available")
 	}))
 	s.AddCleanup(daemon.MockEarlyBootXKBState(func(m *devicestate.DeviceManager) (devicestate.EarlyBootXKBState, error) {
 		return devicestate.EarlyBootXKBState{
@@ -423,6 +489,7 @@ func (s *systemEarlyBootXKBSuite) TestPostSyncUnsupported(c *C) {
 	c.Check(result["state"], Equals, "unsupported")
 	c.Check(result["ready"], Equals, false)
 	c.Check(bootCalls, Equals, 0)
+	c.Check(localedCalls, Equals, 0)
 	c.Check(syncCalls, Equals, 0)
 }
 
@@ -431,9 +498,14 @@ func (s *systemEarlyBootXKBSuite) TestPostSyncNotSeeded(c *C) {
 
 	syncCalls := 0
 	bootCalls := 0
+	localedCalls := 0
 	s.AddCleanup(daemon.MockEarlyBootXKBBootCommandLineHasFragment(func(fragment string) (bool, error) {
 		bootCalls++
 		return false, nil
+	}))
+	s.AddCleanup(daemon.MockEarlyBootXKBKeyboardCurrentXKBConfig(func() (*keyboard.XKBConfig, error) {
+		localedCalls++
+		return nil, errors.New("localed is not available")
 	}))
 	s.AddCleanup(daemon.MockEarlyBootXKBState(func(m *devicestate.DeviceManager) (devicestate.EarlyBootXKBState, error) {
 		return devicestate.EarlyBootXKBState{Supported: true, Seeded: false}, nil
@@ -449,6 +521,7 @@ func (s *systemEarlyBootXKBSuite) TestPostSyncNotSeeded(c *C) {
 	c.Check(result["state"], Equals, "not-seeded")
 	c.Check(result["ready"], Equals, false)
 	c.Check(bootCalls, Equals, 0)
+	c.Check(localedCalls, Equals, 0)
 	c.Check(syncCalls, Equals, 0)
 }
 

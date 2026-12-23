@@ -79,7 +79,9 @@ type earlyBootXKBResult struct {
 	Reason string `json:"reason,omitempty"`
 	// Fragment is the exact kernel command line fragment that the
 	// current system XKB configuration is expected to produce, including
-	// the legacy snapd.xkb argument and the snapd.xkb.full companion.
+	// the legacy snapd.xkb argument and the snapd.xkb.full companion. It
+	// is empty when the system is unsupported or not seeded yet, because
+	// localed is not consulted in those states.
 	Fragment string `json:"fragment"`
 	// Applied is true when snapd state holds exactly Fragment.
 	Applied bool `json:"applied"`
@@ -94,6 +96,17 @@ type earlyBootXKBResult struct {
 	// Ready is true when the boot configuration carries Fragment and
 	// nothing is pending or failed.
 	Ready bool `json:"ready"`
+}
+
+// earlyBootXKBChangeFailed reports whether the latest change that applies the
+// early boot XKB fragment ended in a failed state and will not make progress
+// on its own. Such a change must not be reported as pending forever.
+func earlyBootXKBChangeFailed(status string) bool {
+	switch status {
+	case state.ErrorStatus.String(), state.UndoneStatus.String():
+		return true
+	}
+	return false
 }
 
 func earlyBootXKBResultFromState(xkbState devicestate.EarlyBootXKBState, fragment string, committed bool, bootErr error) earlyBootXKBResult {
@@ -117,15 +130,17 @@ func earlyBootXKBResultFromState(xkbState devicestate.EarlyBootXKBState, fragmen
 	case !xkbState.Seeded:
 		result.State = earlyBootXKBStateNotSeeded
 		result.Reason = "the system is not fully seeded yet"
-	case xkbState.Busy:
-		result.State = earlyBootXKBStateBusy
-		result.Reason = xkbState.BusyReason
-	case xkbState.ChangeStatus == state.ErrorStatus.String():
+	case earlyBootXKBChangeFailed(xkbState.ChangeStatus):
+		// Surface the failure instead of masking it as busy or pending, so
+		// the caller can fail fast rather than wait for a timeout.
 		result.State = earlyBootXKBStateError
 		result.Reason = xkbState.ChangeError
 		if result.Reason == "" {
 			result.Reason = "applying the early boot XKB fragment failed"
 		}
+	case xkbState.Busy:
+		result.State = earlyBootXKBStateBusy
+		result.Reason = xkbState.BusyReason
 	case result.Ready:
 		result.State = earlyBootXKBStateReady
 	default:
@@ -160,25 +175,28 @@ func checkEarlyBootXKBBootCommandLine(fragment string) (committed bool, bootErr 
 }
 
 func getEarlyBootXKB(c *Command, r *http.Request, user *auth.UserState) Response {
+	// Check the support and seeding gate before talking to localed, so that
+	// an unsupported or not yet seeded system does not depend on localed
+	// being reachable.
+	xkbState, err := devicestateEarlyBootXKBState(c.d.overlord.DeviceManager())
+	if err != nil {
+		return InternalError("cannot get the early boot XKB state: %v", err)
+	}
+	if !xkbState.Supported || !xkbState.Seeded {
+		// Neither an unsupported nor a not yet seeded system can store the
+		// fragment, and localed is not needed to report either state.
+		return SyncResponse(earlyBootXKBResultFromState(xkbState, "", false, nil))
+	}
+
 	cfg, err := keyboardCurrentXKBConfig()
 	if err != nil {
 		return InternalError("cannot read the current XKB configuration: %v", err)
 	}
 	fragment := cfg.KernelCommandLineFragment()
 
-	xkbState, err := devicestateEarlyBootXKBState(c.d.overlord.DeviceManager())
-	if err != nil {
-		return InternalError("cannot get the early boot XKB state: %v", err)
-	}
-
-	var committed bool
-	var bootErr error
-	if xkbState.Supported && xkbState.Seeded {
-		var apiErr *apiError
-		committed, bootErr, apiErr = checkEarlyBootXKBBootCommandLine(fragment)
-		if apiErr != nil {
-			return apiErr
-		}
+	committed, bootErr, apiErr := checkEarlyBootXKBBootCommandLine(fragment)
+	if apiErr != nil {
+		return apiErr
 	}
 
 	return SyncResponse(earlyBootXKBResultFromState(xkbState, fragment, committed, bootErr))
@@ -209,24 +227,24 @@ func postEarlyBootXKBAction(c *Command, r *http.Request, user *auth.UserState) R
 }
 
 func postEarlyBootXKBSync(c *Command) Response {
-	cfg, err := keyboardCurrentXKBConfig()
-	if err != nil {
-		return InternalError("cannot read the current XKB configuration: %v", err)
-	}
-	fragment := cfg.KernelCommandLineFragment()
-
 	mgr := c.d.overlord.DeviceManager()
 
-	// Check whether the system supports the fragment before touching the
-	// boot configuration, so that an unsupported system is reported as
-	// such rather than as a bootloader error.
+	// Check the support and seeding gate before talking to localed, so that
+	// an unsupported or not yet seeded system does not depend on localed
+	// being reachable.
 	xkbState, err := devicestateEarlyBootXKBState(mgr)
 	if err != nil {
 		return InternalError("cannot get the early boot XKB state: %v", err)
 	}
 	if !xkbState.Supported || !xkbState.Seeded {
-		return SyncResponse(earlyBootXKBResultFromState(xkbState, fragment, false, nil))
+		return SyncResponse(earlyBootXKBResultFromState(xkbState, "", false, nil))
 	}
+
+	cfg, err := keyboardCurrentXKBConfig()
+	if err != nil {
+		return InternalError("cannot read the current XKB configuration: %v", err)
+	}
+	fragment := cfg.KernelCommandLineFragment()
 
 	// Read the boot configuration before taking the state lock: the
 	// bootloader check is file I/O and the state lock must not be held

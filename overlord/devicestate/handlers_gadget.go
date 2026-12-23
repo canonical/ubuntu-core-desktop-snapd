@@ -272,7 +272,7 @@ func earlyCommitCommandLineAppendTransaction(t *state.Task, st *state.State) err
 	return nil
 }
 
-func (m *DeviceManager) updateGadgetCommandLine(t *state.Task, st *state.State, useCurrentGadget bool) (updated bool, err error) {
+func (m *DeviceManager) updateGadgetCommandLine(t *state.Task, st *state.State, useCurrentGadget, forceCmdlineWrite bool) (updated bool, err error) {
 	logger.Debugf("updating kernel command line")
 	devCtx, err := DeviceCtx(st, t, nil)
 	if err != nil {
@@ -309,7 +309,7 @@ func (m *DeviceManager) updateGadgetCommandLine(t *state.Task, st *state.State, 
 		return false, err
 	}
 
-	updated, err = boot.UpdateCommandLineForGadgetComponent(devCtx, gadgetData.RootDir, cmdlineAppend)
+	updated, err = boot.UpdateCommandLineForGadgetComponent(devCtx, gadgetData.RootDir, cmdlineAppend, forceCmdlineWrite)
 	if err != nil {
 		return false, fmt.Errorf("cannot update kernel command line from gadget: %v", err)
 	}
@@ -382,7 +382,7 @@ func (m *DeviceManager) doUpdateGadgetCommandLine(t *state.Task, _ *tomb.Tomb) (
 	// We use the current gadget kernel command line if the change comes
 	// from setting a system option.
 	useCurrentGadget := fromSysOption || fromExtraSnapdFragments
-	updated, err := m.updateGadgetCommandLine(t, st, useCurrentGadget)
+	updated, err := m.updateGadgetCommandLine(t, st, useCurrentGadget, fromExtraSnapdFragments)
 	if err != nil {
 		return err
 	}
@@ -439,7 +439,7 @@ func (m *DeviceManager) undoUpdateGadgetCommandLine(t *state.Task, _ *tomb.Tomb)
 	}
 
 	const isUndo = true
-	updated, err := m.updateGadgetCommandLine(t, st, isUndo)
+	updated, err := m.updateGadgetCommandLine(t, st, isUndo, false)
 	if err != nil {
 		return err
 	}

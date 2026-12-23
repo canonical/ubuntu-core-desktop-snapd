@@ -24,6 +24,7 @@ import (
 	"fmt"
 
 	"github.com/snapcore/snapd/bootloader"
+	"github.com/snapcore/snapd/logger"
 	"github.com/snapcore/snapd/osutil"
 	"github.com/snapcore/snapd/snap"
 )
@@ -490,15 +491,25 @@ func UpdateManagedBootConfigs(dev snap.Device, gadgetSnapOrDir, cmdlineAppend st
 	return updateManagedBootConfigForBootloader(dev, ModeRun, gadgetSnapOrDir, cmdlineAppend)
 }
 
-func updateCmdlineVars(tbl bootloader.TrustedAssetsBootloader, gadgetSnapOrDir, cmdlineAppend string, candidate bool, dev snap.Device) error {
+// cmdlineVarsForGadget computes the boot variables that carry the composed
+// kernel command line of the run system.
+func cmdlineVarsForGadget(tbl bootloader.TrustedAssetsBootloader, gadgetSnapOrDir, cmdlineAppend string, candidate bool, dev snap.Device) (map[string]string, error) {
 	defaultCmdLine, err := tbl.DefaultCommandLine(candidate)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	cmdlineVars, err := bootVarsForTrustedCommandLineFromGadget(gadgetSnapOrDir, cmdlineAppend, defaultCmdLine, dev.Model())
 	if err != nil {
-		return fmt.Errorf("cannot prepare bootloader variables for kernel command line: %v", err)
+		return nil, fmt.Errorf("cannot prepare bootloader variables for kernel command line: %v", err)
+	}
+	return cmdlineVars, nil
+}
+
+func updateCmdlineVars(tbl bootloader.TrustedAssetsBootloader, gadgetSnapOrDir, cmdlineAppend string, candidate bool, dev snap.Device) error {
+	cmdlineVars, err := cmdlineVarsForGadget(tbl, gadgetSnapOrDir, cmdlineAppend, candidate, dev)
+	if err != nil {
+		return err
 	}
 
 	if err := tbl.SetBootVars(cmdlineVars); err != nil {
@@ -506,6 +517,48 @@ func updateCmdlineVars(tbl bootloader.TrustedAssetsBootloader, gadgetSnapOrDir, 
 	}
 
 	return nil
+}
+
+// ensureCmdlineVars makes sure the boot variables carry the composed kernel
+// command line, writing them only when they do not match.
+//
+// This is used to repair a stale boot configuration when the modeenv already
+// records the command line, for example when the grubenv lost its content.
+// The key policy is already sealed for the recorded command line in that case,
+// so no reseal is needed.
+func ensureCmdlineVars(tbl bootloader.TrustedAssetsBootloader, gadgetSnapOrDir, cmdlineAppend string, dev snap.Device) (updated bool, err error) {
+	expected, err := cmdlineVarsForGadget(tbl, gadgetSnapOrDir, cmdlineAppend, false, dev)
+	if err != nil {
+		return false, err
+	}
+
+	names := make([]string, 0, len(expected))
+	for name := range expected {
+		names = append(names, name)
+	}
+
+	current, err := tbl.GetBootVars(names...)
+	if err != nil {
+		// A missing grubenv is recreated by SetBootVars below, any other
+		// error will surface there as well.
+		logger.Debugf("cannot read kernel command line boot variables, rewriting them: %v", err)
+	} else {
+		same := true
+		for _, name := range names {
+			if current[name] != expected[name] {
+				same = false
+				break
+			}
+		}
+		if same {
+			return false, nil
+		}
+	}
+
+	if err := tbl.SetBootVars(expected); err != nil {
+		return false, fmt.Errorf("cannot set run system kernel command line arguments: %v", err)
+	}
+	return true, nil
 }
 
 func updateManagedBootConfigForBootloader(dev snap.Device, mode, gadgetSnapOrDir, cmdlineAppend string) (updated bool, err error) {
@@ -555,7 +608,13 @@ func updateManagedBootConfigForBootloader(dev snap.Device, mode, gadgetSnapOrDir
 // system options). Returns true when a change in command line has
 // been observed and a reboot is needed. The reboot, if needed, should
 // be requested at the the earliest possible occasion.
-func UpdateCommandLineForGadgetComponent(dev snap.Device, gadgetSnapOrDir, cmdlineAppend string) (needsReboot bool, err error) {
+//
+// When forceCmdlineWrite is true the run-mode boot variables are also
+// rewritten when the composed command line did not change but the boot
+// configuration does not carry it, for example after a grubenv lost its
+// content. The modeenv already records the command line in that case, so the
+// key policy is sealed for it and no reseal is performed.
+func UpdateCommandLineForGadgetComponent(dev snap.Device, gadgetSnapOrDir, cmdlineAppend string, forceCmdlineWrite bool) (needsReboot bool, err error) {
 	if !dev.HasModeenv() {
 		// only UC20 devices are supported
 		return false, fmt.Errorf("internal error: command line component cannot be updated on pre-UC20 devices")
@@ -584,7 +643,10 @@ func UpdateCommandLineForGadgetComponent(dev snap.Device, gadgetSnapOrDir, cmdli
 	}
 
 	if !cmdlineChange {
-		return false, nil
+		if !forceCmdlineWrite {
+			return false, nil
+		}
+		return ensureCmdlineVars(tbl, gadgetSnapOrDir, cmdlineAppend, dev)
 	}
 
 	osutil.MaybeInjectFault("update-command-line-gadget")

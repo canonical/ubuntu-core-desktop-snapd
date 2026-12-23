@@ -20,6 +20,7 @@
 package devicestate_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -38,6 +39,7 @@ import (
 	"github.com/snapcore/snapd/gadget"
 	"github.com/snapcore/snapd/gadget/quantity"
 	"github.com/snapcore/snapd/osutil"
+	"github.com/snapcore/snapd/osutil/keyboard"
 	"github.com/snapcore/snapd/overlord/auth"
 	"github.com/snapcore/snapd/overlord/configstate/config"
 	"github.com/snapcore/snapd/overlord/devicestate"
@@ -1777,6 +1779,107 @@ func (s *deviceMgrGadgetSuite) TestUpdateGadgetCommandlineWithExtraSnapdArgs(c *
 	s.state.Lock()
 	checkPendingExtraSnapdFragments(c, s.state, false)
 	s.state.Unlock()
+}
+
+func (s *deviceMgrGadgetSuite) TestUpdateGadgetCommandlineRepairsStaleBootVars(c *C) {
+	xkbConfig := &keyboard.XKBConfig{Model: "pc105", Layouts: []string{"fr"}}
+	fragment := xkbConfig.KernelCommandLineFragment()
+
+	restoreRelease := release.MockReleaseInfo(&release.OS{
+		ID:        "ubuntu",
+		VersionID: "26.04",
+	})
+	defer restoreRelease()
+	restoreXKB := devicestate.MockKeyboardCurrentXKBConfig(func() (*keyboard.XKBConfig, error) {
+		return xkbConfig, nil
+	})
+	defer restoreXKB()
+	restoreListener := devicestate.MockKeyboardNewXKBConfigListener(func(ctx context.Context, cb func(config *keyboard.XKBConfig)) (*keyboard.XKBConfigListener, error) {
+		return nil, nil
+	})
+	defer restoreListener()
+
+	bootloader.Force(s.managedbl)
+	s.state.Lock()
+	s.setupUC20ModelWithGadget(c, "pc", "dangerous")
+	s.mockModeenvForMode(c, "run")
+	devicestate.SetSystemMode(s.mgr, "run")
+	s.state.Set("seeded", true)
+	restore := devicestate.SetBootOkRanForCurrentBootID(s.mgr, true)
+	defer restore()
+
+	currentSi := &snap.SideInfo{
+		RealName: "pc",
+		Revision: snap.R(33),
+		SnapID:   "foo-id",
+	}
+	snapstate.Set(s.state, "pc", &snapstate.SnapState{
+		SnapType: "gadget",
+		Sequence: snapstatetest.NewSequenceFromSnapSideInfos([]*snap.SideInfo{currentSi}),
+		Current:  currentSi.Revision,
+		Active:   true,
+	})
+	snaptest.MockSnapWithFiles(c, pcGadgetSnapYaml, currentSi, [][]string{
+		{"meta/gadget.yaml", gadgetYaml},
+		{"cmdline.extra", "args from gadget"},
+	})
+
+	// The modeenv already records the command line including the fragment,
+	// as after a successful boot, but the boot variables lost it.
+	candidate := "snapd_recovery_mode=run console=ttyS0 console=tty1 panic=-1 args from gadget " + fragment
+	m, err := boot.ReadModeenv("")
+	c.Assert(err, IsNil)
+	m.CurrentKernelCommandLines = []string{candidate}
+	c.Assert(m.Write(), IsNil)
+	err = s.managedbl.SetBootVars(map[string]string{
+		"snapd_full_cmdline_args": "console=ttyS0 console=tty1 panic=-1 args from gadget",
+	})
+	c.Assert(err, IsNil)
+	s.managedbl.SetBootVarsCalls = 0
+
+	// The fragment is already stored and pending, as after a forced sync.
+	err = devicestate.SetExtraSnapdKernelCommandLineFragment(s.state, devicestate.ExtraSnapdKernelCmdlineFragmentID("xkb"), fragment)
+	c.Assert(err, IsNil)
+	checkPendingExtraSnapdFragments(c, s.state, true)
+
+	tsk := s.state.NewTask("update-gadget-cmdline", "update gadget command line")
+	tsk.Set("from-extra-snapd-fragments", true)
+	chg := s.state.NewChange("apply-extra-snapd-kcmdline-fragments", "...")
+	chg.AddTask(tsk)
+	s.state.Unlock()
+
+	s.settle(c)
+
+	s.state.Lock()
+	c.Assert(chg.IsReady(), Equals, true)
+	c.Check(chg.Err(), IsNil)
+	c.Check(tsk.Status(), Equals, state.DoneStatus)
+	checkPendingExtraSnapdFragments(c, s.state, false)
+
+	// The boot variables were repaired even though the modeenv already
+	// recorded the command line.
+	c.Check(s.managedbl.SetBootVarsCalls, Equals, 1)
+	args, err := s.managedbl.GetBootVars("snapd_extra_cmdline_args", "snapd_full_cmdline_args")
+	c.Assert(err, IsNil)
+	c.Check(args, DeepEquals, map[string]string{
+		"snapd_extra_cmdline_args": "",
+		"snapd_full_cmdline_args":  "console=ttyS0 console=tty1 panic=-1 args from gadget " + fragment,
+	})
+	s.state.Unlock()
+
+	committed, err := boot.BootCommandLineHasFragment(fragment)
+	c.Assert(err, IsNil)
+	c.Check(committed, Equals, true)
+
+	// Together with the committed command line this is what the API uses to
+	// report the fragment as ready.
+	xkbState, err := s.mgr.GetEarlyBootXKBState()
+	c.Assert(err, IsNil)
+	c.Check(xkbState.Supported, Equals, true)
+	c.Check(xkbState.Seeded, Equals, true)
+	c.Check(xkbState.Fragment, Equals, fragment)
+	c.Check(xkbState.Pending, Equals, false)
+	c.Check(xkbState.ChangeStatus, Equals, "Done")
 }
 
 func (s *deviceMgrGadgetSuite) TestUpdateGadgetCommandlineDroppedArgs(c *C) {
