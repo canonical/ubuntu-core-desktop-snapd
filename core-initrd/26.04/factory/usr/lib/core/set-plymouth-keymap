@@ -9,6 +9,125 @@ GET_ARG="${GET_ARG:-/usr/libexec/core/get-arg}"
 XKB_SYMBOLS="${XKB_SYMBOLS:-/usr/share/X11/xkb/symbols}"
 DESTDIR="${DESTDIR:-}"
 
+# trim VALUE
+#
+# Removes leading and trailing whitespace from VALUE.
+trim() {
+    trimmed="$1"
+    trimmed="${trimmed#"${trimmed%%[![:space:]]*}"}"
+    trimmed="${trimmed%"${trimmed##*[![:space:]]}"}"
+    printf '%s' "$trimmed"
+}
+
+# normalize_options VALUE
+#
+# Splits VALUE on commas, trims whitespace around each option and drops
+# empty entries. localed accepts values such as
+# "grp:alt_shift_toggle, terminate:ctrl_alt_bksp".
+normalize_options() {
+    remaining="$1"
+    result=""
+    count=0
+    while [ -n "$remaining" ]; do
+        case "$remaining" in
+            *,*) option="${remaining%%,*}"; remaining="${remaining#*,}" ;;
+            *) option="$remaining"; remaining="" ;;
+        esac
+        option="$(trim "$option")"
+        [ -n "$option" ] || continue
+        if [ "$count" -eq 0 ]; then
+            result="$option"
+        else
+            result="$result,$option"
+        fi
+        count=$((count + 1))
+    done
+    printf '%s' "$result"
+}
+
+# variant_exists LAYOUT VARIANT
+#
+# Checks that the layout's symbols file defines the variant. xkbcommon
+# resolves a variant only from the layout's own file, so a variant that
+# is not defined there makes the whole keymap fail. Inherited variants
+# are still defined in the layout file with their own xkb_symbols line.
+variant_exists() {
+    grep -q -E "^[[:space:]]*((default|partial)[[:space:]]+)*xkb_symbols[[:space:]]*\"$2\"" "$XKB_SYMBOLS/$1"
+}
+
+# normalize_layouts_and_variants
+#
+# Reads the global layouts and variants, trims entries, drops empty
+# layout entries (a trailing comma in XKBLAYOUT must not create an empty
+# group) and keeps the positional variant list aligned. Variants that are
+# not defined for their layout are dropped, so they fall back to the
+# layout's default variant instead of breaking the keymap. Returns 1 if
+# no layout is left.
+normalize_layouts_and_variants() {
+    have_variants=no
+    [ -n "$variants" ] && have_variants=yes
+
+    remaining_layouts="$layouts"
+    remaining_variants="$variants"
+    new_layouts=""
+    new_variants=""
+    layout_count=0
+    variant_count=0
+
+    while [ -n "$remaining_layouts" ]; do
+        case "$remaining_layouts" in
+            *,*) layout="${remaining_layouts%%,*}"; remaining_layouts="${remaining_layouts#*,}" ;;
+            *) layout="$remaining_layouts"; remaining_layouts="" ;;
+        esac
+        layout="$(trim "$layout")"
+
+        variant=""
+        if [ "$have_variants" = yes ]; then
+            case "$remaining_variants" in
+                *,*) variant="${remaining_variants%%,*}"; remaining_variants="${remaining_variants#*,}" ;;
+                *) variant="$remaining_variants"; remaining_variants="" ;;
+            esac
+            variant="$(trim "$variant")"
+        fi
+
+        # Empty layout entries (for example from a trailing comma) are
+        # dropped. Anything else must be a plain XKB name: the layout is
+        # used to build a file path below and is passed to xkbcommon.
+        case "$layout" in
+            "") continue ;;
+            *[!A-Za-z0-9_-]*) return 1 ;;
+        esac
+        # A variant that is not a plain XKB name cannot be looked up and
+        # would break the keymap, so drop it and keep the layout.
+        case "$variant" in
+            *[!A-Za-z0-9_-]*) variant="" ;;
+        esac
+
+        if [ "$layout_count" -eq 0 ]; then
+            new_layouts="$layout"
+        else
+            new_layouts="$new_layouts,$layout"
+        fi
+        layout_count=$((layout_count + 1))
+
+        if [ "$have_variants" = yes ]; then
+            if [ -n "$variant" ] && ! variant_exists "$layout" "$variant"; then
+                variant=""
+            fi
+            if [ "$variant_count" -eq 0 ]; then
+                new_variants="$variant"
+            else
+                new_variants="$new_variants,$variant"
+            fi
+            variant_count=$((variant_count + 1))
+        fi
+    done
+
+    layouts="$new_layouts"
+    [ "$have_variants" = yes ] && variants="$new_variants"
+    [ -n "$layouts" ]
+}
+
 # parse_xkb_value VALUE SEPARATOR
 #
 # Splits VALUE on SEPARATOR into the global layouts, model, variants and
@@ -29,16 +148,18 @@ $spec
 EOF
     IFS="$old_ifs"
 
+    model="$(trim "$model")"
+    options="$(normalize_options "$options")"
+
+    if ! normalize_layouts_and_variants; then
+        return 1
+    fi
+
     case "$model" in
         *[!A-Za-z0-9_-]*) return 1 ;;
     esac
     case "$layouts" in
         ""|*[!A-Za-z0-9_,-]*) return 1 ;;
-    esac
-    # Require at least one real layout name, not just separators.
-    case "$layouts" in
-        *[A-Za-z0-9_]*) : ;;
-        *) return 1 ;;
     esac
     case "$variants" in
         *[!A-Za-z0-9_,-]*) return 1 ;;
@@ -50,16 +171,9 @@ EOF
     remaining="$layouts"
     while [ -n "$remaining" ]; do
         case "$remaining" in
-            *,*)
-                layout="${remaining%%,*}"
-                remaining="${remaining#*,}"
-                ;;
-            *)
-                layout="$remaining"
-                remaining=""
-                ;;
+            *,*) layout="${remaining%%,*}"; remaining="${remaining#*,}" ;;
+            *) layout="$remaining"; remaining="" ;;
         esac
-        [ -n "$layout" ] || return 1
         [ -f "$XKB_SYMBOLS/$layout" ] || return 1
     done
 

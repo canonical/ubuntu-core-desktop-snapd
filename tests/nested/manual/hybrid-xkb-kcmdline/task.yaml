@@ -65,7 +65,7 @@ prepare: |
   cat << EOF > ./prepare-rootfs.sh
   rootfs="\$1"
   # Setup initial keyboard layout
-  echo XKBLAYOUT=uk > \${rootfs}/etc/default/keyboard
+  echo XKBLAYOUT=gb > \${rootfs}/etc/default/keyboard
   echo XKBMODEL=pc105 >> \${rootfs}/etc/default/keyboard
   echo XKBVARIANT=basic >> \${rootfs}/etc/default/keyboard
   echo XKBOPTIONS=compat >> \${rootfs}/etc/default/keyboard
@@ -143,30 +143,30 @@ execute: |
   fi
 
   # Wait for snapd to pick up the current keyboard config
-  retry -n 100 bash -c 'get_snapd_xkb | MATCH "^snapd\.xkb=\"uk,pc105,basic,compat\" snapd\.xkb\.full=\"uk[|]pc105[|]basic[|]compat\"$"'
+  retry -n 100 bash -c 'get_snapd_xkb | MATCH "^snapd\.xkb=\"gb,pc105,basic,compat\" snapd\.xkb\.full=\"gb[|]pc105[|]basic[|]compat\"$"'
 
   # And wait until modeenv is updated
-  retry -n 100 bash -c 'get_modeenv | MATCH "uk,pc105,basic,compat"'
+  retry -n 100 bash -c 'get_modeenv | MATCH "gb,pc105,basic,compat"'
   # and extra snapd fragments are no longer pending
   retry -n 100 bash -c 'get_pending | MATCH "^false$"'
   # But not yet reflected in kcmdline because we didn't reboot yet
-  get_kcmdline | NOMATCH "uk"
+  get_kcmdline | NOMATCH "gb"
 
   # Force restart snapd to make sure ensureBootOk does not overwrite the modeenv
   remote.exec "sudo systemctl stop snapd.service snapd.socket"
   remote.exec "sudo systemctl start snapd.service snapd.socket"
   # Wait for ensureBootOk to kick in
   sleep 10
-  get_modeenv | MATCH "uk,pc105,basic,compat"
+  get_modeenv | MATCH "gb,pc105,basic,compat"
 
   reboot
   get_pending | MATCH "^false$"
-  get_snapd_xkb | MATCH '^snapd\.xkb="uk,pc105,basic,compat" snapd\.xkb\.full="uk[|]pc105[|]basic[|]compat"$'
-  get_modeenv | MATCH "uk,pc105,basic,compat"
-  get_kcmdline | MATCH '^snapd_recovery_mode=run console=ttyS0,115200n8 console=tty1 panic=-1 snapd.xkb="uk,pc105,basic,compat" snapd.xkb.full="uk[|]pc105[|]basic[|]compat"$'
+  get_snapd_xkb | MATCH '^snapd\.xkb="gb,pc105,basic,compat" snapd\.xkb\.full="gb[|]pc105[|]basic[|]compat"$'
+  get_modeenv | MATCH "gb,pc105,basic,compat"
+  get_kcmdline | MATCH '^snapd_recovery_mode=run console=ttyS0,115200n8 console=tty1 panic=-1 snapd.xkb="gb,pc105,basic,compat" snapd.xkb.full="gb[|]pc105[|]basic[|]compat"$'
 
   # Layout changes are detected realtime
-  remote.exec "sudo sed -i 's/XKBLAYOUT=uk/XKBLAYOUT=eg/g' /etc/default/keyboard"
+  remote.exec "sudo sed -i 's/XKBLAYOUT=gb/XKBLAYOUT=eg/g' /etc/default/keyboard"
   retry -n 100 bash -c 'get_snapd_xkb | MATCH "^snapd\.xkb=\"eg,pc105,basic,compat\" snapd\.xkb\.full=\"eg[|]pc105[|]basic[|]compat\"$"'
   # Let's again wait until modeenv is updated
   retry -n 100 bash -c 'get_modeenv | MATCH "eg,pc105,basic,compat"'
@@ -174,7 +174,7 @@ execute: |
   retry -n 100 bash -c 'get_pending | MATCH "^false$"'
 
   # But not yet reflected in kcmdline since we didn't reboot yet
-  get_kcmdline | MATCH '^snapd_recovery_mode=run console=ttyS0,115200n8 console=tty1 panic=-1 snapd.xkb="uk,pc105,basic,compat" snapd.xkb.full="uk[|]pc105[|]basic[|]compat"$'
+  get_kcmdline | MATCH '^snapd_recovery_mode=run console=ttyS0,115200n8 console=tty1 panic=-1 snapd.xkb="gb,pc105,basic,compat" snapd.xkb.full="gb[|]pc105[|]basic[|]compat"$'
   get_kcmdline | NOMATCH "eg"
 
   reboot

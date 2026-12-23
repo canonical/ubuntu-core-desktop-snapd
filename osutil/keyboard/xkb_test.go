@@ -171,6 +171,106 @@ func (s *xkbTestSuite) TestCurrentXKBConfig(c *C) {
 	c.Assert(config.KernelCommandLineFragment(), Equals, `snapd.xkb=",,,"`)
 }
 
+func (s *xkbTestSuite) TestCurrentXKBConfigNormalization(c *C) {
+	tcs := []struct {
+		properties map[string]any
+		expected   *keyboard.XKBConfig
+	}{
+		{
+			// Whitespace around list entries and options is trimmed.
+			properties: map[string]any{
+				"X11Model":   " pc105 ",
+				"X11Layout":  " fr , us ",
+				"X11Variant": " , bksl ",
+				"X11Options": " grp:alt_shift_toggle ,  terminate:ctrl_alt_bksp ",
+			},
+			expected: &keyboard.XKBConfig{
+				Model:    "pc105",
+				Layouts:  []string{"fr", "us"},
+				Variants: []string{"", "bksl"},
+				Options:  []string{"grp:alt_shift_toggle", "terminate:ctrl_alt_bksp"},
+			},
+		},
+		{
+			// A trailing comma in XKBLAYOUT is dropped together with its
+			// positional variant.
+			properties: map[string]any{
+				"X11Model":   "pc105",
+				"X11Layout":  "fr,",
+				"X11Variant": ",",
+				"X11Options": "",
+			},
+			expected: &keyboard.XKBConfig{
+				Model:    "pc105",
+				Layouts:  []string{"fr"},
+				Variants: []string{""},
+			},
+		},
+		{
+			// An empty layout in the middle is dropped with its variant.
+			properties: map[string]any{
+				"X11Model":   "pc105",
+				"X11Layout":  "fr,,us",
+				"X11Variant": ",bksl,",
+				"X11Options": "",
+			},
+			expected: &keyboard.XKBConfig{
+				Model:    "pc105",
+				Layouts:  []string{"fr", "us"},
+				Variants: []string{"", ""},
+			},
+		},
+		{
+			// A trailing comma without variants still drops the empty
+			// layout entry.
+			properties: map[string]any{
+				"X11Model":   "pc105",
+				"X11Layout":  "fr,",
+				"X11Variant": "",
+				"X11Options": "",
+			},
+			expected: &keyboard.XKBConfig{
+				Model:   "pc105",
+				Layouts: []string{"fr"},
+			},
+		},
+		{
+			// A list made only of separators has no layouts.
+			properties: map[string]any{
+				"X11Model":   "pc105",
+				"X11Layout":  ",",
+				"X11Variant": "",
+				"X11Options": "",
+			},
+			expected: &keyboard.XKBConfig{
+				Model: "pc105",
+			},
+		},
+		{
+			// Empty option entries are dropped.
+			properties: map[string]any{
+				"X11Model":   "pc105",
+				"X11Layout":  "fr",
+				"X11Variant": "",
+				"X11Options": "grp:alt_shift_toggle,,",
+			},
+			expected: &keyboard.XKBConfig{
+				Model:   "pc105",
+				Layouts: []string{"fr"},
+				Options: []string{"grp:alt_shift_toggle"},
+			},
+		},
+	}
+
+	for i, tc := range tcs {
+		cmt := Commentf("tc[%d] failed", i)
+		s.mockDBusProperties = tc.properties
+		config, err := keyboard.CurrentXKBConfig()
+		c.Assert(err, IsNil, cmt)
+		c.Check(config, DeepEquals, tc.expected, cmt)
+	}
+}
+
 func (s *xkbTestSuite) TestCurrentXKBConfigErrors(c *C) {
 	type testcase struct {
 		properties  map[string]any
@@ -278,6 +378,42 @@ func (s *xkbTestSuite) TestCurrentXKBConfigErrors(c *C) {
 				"X11Options": "grp:alt shift",
 			},
 			expectedErr: `cannot parse XKB configuration: option cannot contain whitespace: found "grp:alt shift"`,
+		},
+		{
+			properties: map[string]any{
+				"X11Model":   "pc105\x1b",
+				"X11Layout":  "us",
+				"X11Variant": "",
+				"X11Options": "",
+			},
+			expectedErr: `cannot parse XKB configuration: model cannot contain control characters: found "pc105\\x1b"`,
+		},
+		{
+			properties: map[string]any{
+				"X11Model":   "pc105",
+				"X11Layout":  "us\x1b",
+				"X11Variant": "",
+				"X11Options": "",
+			},
+			expectedErr: `cannot parse XKB configuration: layout cannot contain control characters: found "us\\x1b"`,
+		},
+		{
+			properties: map[string]any{
+				"X11Model":   "pc105",
+				"X11Layout":  "us",
+				"X11Variant": "\x7f",
+				"X11Options": "",
+			},
+			expectedErr: `cannot parse XKB configuration: variant cannot contain control characters: found "\\x7f"`,
+		},
+		{
+			properties: map[string]any{
+				"X11Model":   "pc105",
+				"X11Layout":  "us",
+				"X11Variant": "",
+				"X11Options": "grp:alt_shift_toggle\x1b",
+			},
+			expectedErr: `cannot parse XKB configuration: option cannot contain control characters: found "grp:alt_shift_toggle\\x1b"`,
 		},
 		{
 			// Characters that are valid in XKB names and options must
@@ -435,6 +571,50 @@ func (s *xkbTestSuite) TestXKBConfigValidate(c *C) {
 				Options: []string{"grp:alt shift"},
 			},
 			expectedErr: `option cannot contain whitespace: found "grp:alt shift"`,
+		},
+		{
+			config: keyboard.XKBConfig{
+				Model:   "pc105",
+				Layouts: []string{""},
+			},
+			expectedErr: `layout cannot be empty`,
+		},
+		{
+			config: keyboard.XKBConfig{
+				Model:   "pc105",
+				Layouts: []string{"fr", ""},
+			},
+			expectedErr: `layout cannot be empty`,
+		},
+		{
+			config: keyboard.XKBConfig{
+				Model:   "pc105\x00",
+				Layouts: []string{"us"},
+			},
+			expectedErr: `model cannot contain control characters: found "pc105\\x00"`,
+		},
+		{
+			config: keyboard.XKBConfig{
+				Model:   "pc105",
+				Layouts: []string{"us\x1b"},
+			},
+			expectedErr: `layout cannot contain control characters: found "us\\x1b"`,
+		},
+		{
+			config: keyboard.XKBConfig{
+				Model:    "pc105",
+				Layouts:  []string{"us"},
+				Variants: []string{"\x7f"},
+			},
+			expectedErr: `variant cannot contain control characters: found "\\x7f"`,
+		},
+		{
+			config: keyboard.XKBConfig{
+				Model:   "pc105",
+				Layouts: []string{"us"},
+				Options: []string{"grp:alt_shift_toggle\x00"},
+			},
+			expectedErr: `option cannot contain control characters: found "grp:alt_shift_toggle\\x00"`,
 		},
 		{
 			// Valid XKB name and option characters must be accepted.

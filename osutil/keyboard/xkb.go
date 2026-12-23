@@ -57,6 +57,9 @@ func checkXKBFieldChars(field, value, extraForbidden string) error {
 	if strings.IndexFunc(value, unicode.IsSpace) >= 0 {
 		return fmt.Errorf("%s cannot contain whitespace: found %q", field, value)
 	}
+	if strings.IndexFunc(value, unicode.IsControl) >= 0 {
+		return fmt.Errorf("%s cannot contain control characters: found %q", field, value)
+	}
 	if strings.ContainsAny(value, extraForbidden) {
 		for _, r := range value {
 			if strings.ContainsRune(extraForbidden, r) {
@@ -65,6 +68,64 @@ func checkXKBFieldChars(field, value, extraForbidden string) error {
 		}
 	}
 	return nil
+}
+
+// splitXKBList splits a comma-separated localed value and trims spaces
+// around each entry. Empty entries are dropped when dropEmpty is set.
+func splitXKBList(value string, dropEmpty bool) []string {
+	if value == "" {
+		return nil
+	}
+	entries := strings.Split(value, ",")
+	result := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		entry = strings.TrimSpace(entry)
+		if dropEmpty && entry == "" {
+			continue
+		}
+		result = append(result, entry)
+	}
+	return result
+}
+
+// splitXKBLayoutsAndVariants splits the localed layout and variant lists,
+// trims spaces around entries, and drops empty layout entries together
+// with their positional variant entries. A trailing comma in XKBLAYOUT
+// must not create an empty group, but the variant list is positional, so
+// the matching variant entry has to be dropped too.
+//
+// If the raw variant list does not have the same number of entries as the
+// raw layout list, the trimmed lists are returned without dropping empty
+// layout entries, so that Validate reports the mismatch.
+func splitXKBLayoutsAndVariants(layoutValue, variantValue string) (layouts, variants []string) {
+	if layoutValue == "" {
+		return nil, nil
+	}
+	rawLayouts := strings.Split(layoutValue, ",")
+	var rawVariants []string
+	if variantValue != "" {
+		rawVariants = strings.Split(variantValue, ",")
+	}
+	if rawVariants != nil && len(rawVariants) != len(rawLayouts) {
+		for _, layout := range rawLayouts {
+			layouts = append(layouts, strings.TrimSpace(layout))
+		}
+		for _, variant := range rawVariants {
+			variants = append(variants, strings.TrimSpace(variant))
+		}
+		return layouts, variants
+	}
+	for i, layout := range rawLayouts {
+		layout = strings.TrimSpace(layout)
+		if layout == "" {
+			continue
+		}
+		layouts = append(layouts, layout)
+		if rawVariants != nil {
+			variants = append(variants, strings.TrimSpace(rawVariants[i]))
+		}
+	}
+	return layouts, variants
 }
 
 // Validates that this is a valid XKB config that can be parsed
@@ -80,6 +141,9 @@ func (c *XKBConfig) Validate() error {
 		return fmt.Errorf("layouts and variants do not have the same length")
 	}
 	for _, layout := range c.Layouts {
+		if layout == "" {
+			return fmt.Errorf("layout cannot be empty")
+		}
 		if strings.Contains(layout, ",") {
 			return fmt.Errorf("layout cannot contain ',': found %q", layout)
 		}
@@ -179,16 +243,19 @@ func CurrentXKBConfig() (*XKBConfig, error) {
 	// if we fail to obtain values over dbus?
 
 	config := &XKBConfig{
-		Model: vals["X11Model"], // Only one model can be specified.
+		// Only one model can be specified. localed may still surround
+		// it with whitespace.
+		Model: strings.TrimSpace(vals["X11Model"]),
 	}
 	if vals["X11Layout"] != "" {
-		config.Layouts = strings.Split(vals["X11Layout"], ",")
-	}
-	if vals["X11Variant"] != "" {
-		config.Variants = strings.Split(vals["X11Variant"], ",")
+		config.Layouts, config.Variants = splitXKBLayoutsAndVariants(vals["X11Layout"], vals["X11Variant"])
+	} else if vals["X11Variant"] != "" {
+		// Keep the mismatch so that Validate reports it.
+		config.Variants = splitXKBList(vals["X11Variant"], false)
 	}
 	if vals["X11Options"] != "" {
-		config.Options = strings.Split(vals["X11Options"], ",")
+		// localed accepts whitespace around comma-separated options.
+		config.Options = splitXKBList(vals["X11Options"], true)
 	}
 	if err := config.Validate(); err != nil {
 		return nil, fmt.Errorf("cannot parse XKB configuration: %v", err)
