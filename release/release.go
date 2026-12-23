@@ -41,6 +41,12 @@ type OS struct {
 	VersionID string   `json:"version-id,omitempty"`
 }
 
+// IsCoreDesktop returns whether the release information describes a Core
+// Desktop image, which is an Ubuntu Core image with the desktop variant.
+func (o *OS) IsCoreDesktop() bool {
+	return o.ID == "ubuntu-core" && o.VariantID == "desktop"
+}
+
 // DistroLike checks if the distribution ID or ID_LIKE matches one of the given names.
 func DistroLike(distros ...string) bool {
 	for _, distro := range distros {
@@ -221,7 +227,7 @@ func init() {
 
 	OnClassic = (ReleaseInfo.ID != "ubuntu-core")
 
-	OnCoreDesktop = (ReleaseInfo.ID == "ubuntu-core" && ReleaseInfo.VariantID == "desktop")
+	OnCoreDesktop = ReleaseInfo.IsCoreDesktop()
 
 	WSLVersion = getWSLVersion()
 	OnWSL = WSLVersion != 0

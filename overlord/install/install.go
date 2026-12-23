@@ -516,10 +516,12 @@ func preinstallCheckSupportedWithEnvFallback(model *asserts.Model) (bool, error)
 }
 
 // CheckQuestingRelease returns true if the runtime release information
-// indicates that this is an Ubuntu system with a version of 25.10 or
-// higher.
+// indicates that this is an Ubuntu Core Desktop image or a classic Ubuntu
+// system with a version of 25.10 or higher.
 func CheckQuestingRelease() (bool, error) {
-	if release.ReleaseInfo.ID != "ubuntu" {
+	// Core Desktop images report ID=ubuntu-core and VARIANT_ID=desktop,
+	// the version is the Ubuntu Core series, e.g. "26".
+	if !release.ReleaseInfo.IsCoreDesktop() && release.ReleaseInfo.ID != "ubuntu" {
 		logger.Noticef("unexpected OS release ID %q", release.ReleaseInfo.ID)
 		return false, nil
 	}

@@ -403,6 +403,31 @@ func (s *xkbTestSuite) TestXKBConfigListenerSymlinkRecreated(c *C) {
 	c.Assert(waitXKBConfig(c, cbChan), NotNil)
 }
 
+// TestXKBConfigListenerUnresolvableSymlink checks that the listener can
+// still be created when a configuration file points to a path that cannot
+// be resolved, e.g. through a symlink loop, and that it recovers once the
+// file is replaced.
+func (s *xkbTestSuite) TestXKBConfigListenerUnresolvableSymlink(c *C) {
+	c.Assert(os.MkdirAll(filepath.Join(s.rootDir, "/etc/default"), 0755), IsNil)
+	writableDir := filepath.Join(s.rootDir, "/etc/writable")
+	c.Assert(os.MkdirAll(writableDir, 0755), IsNil)
+
+	// /etc/loop is a symlink to itself.
+	c.Assert(os.Symlink("loop", filepath.Join(s.rootDir, "/etc/loop")), IsNil)
+	vconsoleConfPath := filepath.Join(s.rootDir, "/etc/vconsole.conf")
+	c.Assert(os.Symlink(filepath.Join(s.rootDir, "/etc/loop/vconsole.conf"), vconsoleConfPath), IsNil)
+
+	// Creating the listener does not fail.
+	cbChan := s.newXKBConfigListener(c)
+
+	// Replacing the symlink with one that can be resolved is reported.
+	targetPath := filepath.Join(writableDir, "vconsole.conf")
+	c.Assert(os.WriteFile(targetPath, []byte("1"), 0644), IsNil)
+	c.Assert(os.Remove(vconsoleConfPath), IsNil)
+	c.Assert(os.Symlink(targetPath, vconsoleConfPath), IsNil)
+	c.Assert(waitXKBConfig(c, cbChan), NotNil)
+}
+
 // newXKBConfigListener creates a listener with a mocked XKB configuration
 // and returns a channel receiving the reported configurations.
 func (s *xkbTestSuite) newXKBConfigListener(c *C) chan *keyboard.XKBConfig {

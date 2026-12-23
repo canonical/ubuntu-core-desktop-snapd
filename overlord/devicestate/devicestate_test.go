@@ -3014,11 +3014,13 @@ func (s *deviceMgrSuite) TestEnsureEarlyBootXKBConfigUpdatedOnHybrid(c *C) {
 }
 
 func (s *deviceMgrSuite) TestEnsureEarlyBootXKBConfigUpdatedOnCoreDesktop(c *C) {
-	// Mock Resolute Core Desktop system, which is not a hybrid classic
-	// model.
+	// Mock a Core Desktop system, which is not a hybrid classic model.
+	// The release information is the one of the base snap, with
+	// VARIANT_ID=desktop and the Ubuntu Core series as version.
 	restore := release.MockReleaseInfo(&release.OS{
-		ID:        "ubuntu",
-		VersionID: "26.04",
+		ID:        "ubuntu-core",
+		VariantID: "desktop",
+		VersionID: "26",
 	})
 	defer restore()
 	s.setCoreDesktopModelInState(c)

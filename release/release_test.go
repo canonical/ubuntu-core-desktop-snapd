@@ -270,6 +270,21 @@ func (s *ReleaseTestSuite) TestOnCoreDesktop(c *C) {
 	c.Assert(release.OnCoreDesktop, Equals, false)
 }
 
+func (s *ReleaseTestSuite) TestOSIsCoreDesktop(c *C) {
+	for _, tc := range []struct {
+		os       release.OS
+		expected bool
+	}{
+		{release.OS{ID: "ubuntu-core", VariantID: "desktop"}, true},
+		{release.OS{ID: "ubuntu-core", VariantID: "desktop", VersionID: "26"}, true},
+		{release.OS{ID: "ubuntu-core"}, false},
+		{release.OS{ID: "ubuntu-core", VariantID: "server"}, false},
+		{release.OS{ID: "ubuntu", VariantID: "desktop"}, false},
+	} {
+		c.Check(tc.os.IsCoreDesktop(), Equals, tc.expected, Commentf("%#v", tc.os))
+	}
+}
+
 func (s *ReleaseTestSuite) TestReleaseInfo(c *C) {
 	reset := release.MockReleaseInfo(&release.OS{
 		ID: "distro-id",

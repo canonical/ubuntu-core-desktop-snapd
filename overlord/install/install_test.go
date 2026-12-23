@@ -549,6 +549,88 @@ func (s *installSuite) TestPreinstallCheckSupported(c *C) {
 	}
 }
 
+func (s *installSuite) TestCheckQuestingRelease(c *C) {
+	logbuf, restore := logger.MockLogger()
+	defer restore()
+
+	for i, tc := range []struct {
+		osID        string
+		osVariantID string
+		osVersionID string
+
+		expectedSupport bool
+		expectedError   string
+		expectedLog     string
+	}{
+		// Core Desktop images use the os-release of the base snap, which
+		// reports the Ubuntu Core series as version.
+		{
+			osID: "ubuntu-core", osVariantID: "desktop", osVersionID: "26",
+			expectedSupport: true,
+		},
+		{
+			osID: "ubuntu-core", osVariantID: "desktop", osVersionID: "25.10",
+			expectedSupport: true,
+		},
+		{
+			osID: "ubuntu-core", osVariantID: "desktop", osVersionID: "24",
+			expectedSupport: false,
+		},
+		// Plain Ubuntu Core is not supported.
+		{
+			osID: "ubuntu-core", osVersionID: "26",
+			expectedSupport: false,
+			expectedLog:     `unexpected OS release ID "ubuntu-core"`,
+		},
+		// Classic Ubuntu.
+		{
+			osID: "ubuntu", osVersionID: "26.04",
+			expectedSupport: true,
+		},
+		{
+			osID: "ubuntu", osVersionID: "25.10",
+			expectedSupport: true,
+		},
+		{
+			osID: "ubuntu", osVersionID: "25.04",
+			expectedSupport: false,
+		},
+		// Other distributions are not supported.
+		{
+			osID: "debian", osVersionID: "13",
+			expectedSupport: false,
+			expectedLog:     `unexpected OS release ID "debian"`,
+		},
+		// Invalid version.
+		{
+			osID: "ubuntu", osVersionID: "26:04",
+			expectedError: `cannot perform version comparison with OS release version ID: invalid version "26:04"`,
+		},
+	} {
+		cmt := Commentf("tc[%d] %s %s %s", i, tc.osID, tc.osVariantID, tc.osVersionID)
+		restore := release.MockReleaseInfo(&release.OS{
+			ID:        tc.osID,
+			VariantID: tc.osVariantID,
+			VersionID: tc.osVersionID,
+		})
+		s.AddCleanup(restore)
+		logbuf.Reset()
+
+		supported, err := install.CheckQuestingRelease()
+		if tc.expectedError != "" {
+			c.Check(err, ErrorMatches, tc.expectedError, cmt)
+			continue
+		}
+		c.Check(err, IsNil, cmt)
+		c.Check(supported, Equals, tc.expectedSupport, cmt)
+		if tc.expectedLog == "" {
+			c.Check(logbuf.String(), Equals, "", cmt)
+		} else {
+			c.Check(logbuf.String(), testutil.Contains, tc.expectedLog, cmt)
+		}
+	}
+}
+
 // representative sample of a list of details about preinstall check errors identified by secboot
 var preinstallErrorDetails = []secboot.PreinstallErrorDetails{
 	{

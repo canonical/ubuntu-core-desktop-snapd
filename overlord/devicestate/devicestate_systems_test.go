@@ -1383,10 +1383,14 @@ type deviceMgrSystemsCreateSuite struct {
 func (s *deviceMgrSystemsCreateSuite) SetUpTest(c *C) {
 	s.deviceMgrSystemsBaseSuite.SetUpTest(c)
 
-	// Do not try to set up the early boot XKB configuration, it is not
-	// relevant for these tests and would create an extra change that
-	// cannot complete here.
-	devicestate.SetEarlyBootLocaleConfigUpdatedRan(s.mgr, true)
+	// Mock an older Ubuntu release, the early boot XKB configuration is
+	// not supported before 25.10. This keeps the tests independent of the
+	// release of the host running them, which would otherwise create an
+	// extra change that cannot complete here.
+	s.AddCleanup(release.MockReleaseInfo(&release.OS{
+		ID:        "ubuntu",
+		VersionID: "24.04",
+	}))
 
 	s.state.Lock()
 	defer s.state.Unlock()

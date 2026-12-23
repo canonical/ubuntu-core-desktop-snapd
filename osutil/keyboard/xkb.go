@@ -272,10 +272,11 @@ func (w *XKBConfigListener) refresh() error {
 
 		resolved, err := resolveSymlinkTarget(path)
 		if err != nil {
-			if firstErr == nil {
-				firstErr = err
-			}
-			continue
+			// Do not fail because of a path that cannot be resolved,
+			// e.g. a symlink loop, the symlink itself is still watched
+			// and resolution is retried on the next event.
+			logger.Noticef("cannot resolve XKB configuration file %q: %v", path, err)
+			resolved = path
 		}
 		configPaths[resolved] = true
 
