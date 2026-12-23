@@ -130,10 +130,10 @@ execute: |
 
   if [ "$WITH_INSTALL_TIME_KEYBOARD_CONFIG" = "true" ]; then
     # With install-time keyboard config, the XKB fragment is already on the cmdline
-    get_kcmdline | MATCH '^snapd_recovery_mode=run console=ttyS0,115200n8 console=tty1 panic=-1 snapd.xkb="us,pc105,dvorak,terminate:ctrl_alt_bksp"$'
+    get_kcmdline | MATCH '^snapd_recovery_mode=run console=ttyS0,115200n8 console=tty1 panic=-1 snapd.xkb="us,pc105,dvorak,terminate:ctrl_alt_bksp" snapd.xkb.full="us[|]pc105[|]dvorak[|]terminate:ctrl_alt_bksp"$'
 
     # Verify that install-time keyboard config is kept under ubuntu-save
-    remote.exec "sudo cat /var/lib/snapd/save/device/kcmdline-extra-snapd-fragments.json" | gojq -r '.xkb' | MATCH '^snapd.xkb="us,pc105,dvorak,terminate:ctrl_alt_bksp"$'
+    remote.exec "sudo cat /var/lib/snapd/save/device/kcmdline-extra-snapd-fragments.json" | gojq -r '.xkb' | MATCH '^snapd.xkb="us,pc105,dvorak,terminate:ctrl_alt_bksp" snapd.xkb.full="us[|]pc105[|]dvorak[|]terminate:ctrl_alt_bksp"$'
   else
     # Fresh start, nothing applied yet
     get_kcmdline | MATCH '^snapd_recovery_mode=run console=ttyS0,115200n8 console=tty1 panic=-1$'
@@ -143,7 +143,7 @@ execute: |
   fi
 
   # Wait for snapd to pick up the current keyboard config
-  retry -n 100 bash -c 'get_snapd_xkb | MATCH "^snapd\.xkb=\"uk,pc105,basic,compat\"$"'
+  retry -n 100 bash -c 'get_snapd_xkb | MATCH "^snapd\.xkb=\"uk,pc105,basic,compat\" snapd\.xkb\.full=\"uk[|]pc105[|]basic[|]compat\"$"'
 
   # And wait until modeenv is updated
   retry -n 100 bash -c 'get_modeenv | MATCH "uk,pc105,basic,compat"'
@@ -161,24 +161,24 @@ execute: |
 
   reboot
   get_pending | MATCH "^false$"
-  get_snapd_xkb | MATCH '^snapd\.xkb="uk,pc105,basic,compat"$'
+  get_snapd_xkb | MATCH '^snapd\.xkb="uk,pc105,basic,compat" snapd\.xkb\.full="uk[|]pc105[|]basic[|]compat"$'
   get_modeenv | MATCH "uk,pc105,basic,compat"
-  get_kcmdline | MATCH '^snapd_recovery_mode=run console=ttyS0,115200n8 console=tty1 panic=-1 snapd.xkb="uk,pc105,basic,compat"$'
+  get_kcmdline | MATCH '^snapd_recovery_mode=run console=ttyS0,115200n8 console=tty1 panic=-1 snapd.xkb="uk,pc105,basic,compat" snapd.xkb.full="uk[|]pc105[|]basic[|]compat"$'
 
   # Layout changes are detected realtime
   remote.exec "sudo sed -i 's/XKBLAYOUT=uk/XKBLAYOUT=eg/g' /etc/default/keyboard"
-  retry -n 100 bash -c 'get_snapd_xkb | MATCH "^snapd\.xkb=\"eg,pc105,basic,compat\"$"'
+  retry -n 100 bash -c 'get_snapd_xkb | MATCH "^snapd\.xkb=\"eg,pc105,basic,compat\" snapd\.xkb\.full=\"eg[|]pc105[|]basic[|]compat\"$"'
   # Let's again wait until modeenv is updated
   retry -n 100 bash -c 'get_modeenv | MATCH "eg,pc105,basic,compat"'
   # and extra snapd fragments are no longer pending
   retry -n 100 bash -c 'get_pending | MATCH "^false$"'
 
   # But not yet reflected in kcmdline since we didn't reboot yet
-  get_kcmdline | MATCH '^snapd_recovery_mode=run console=ttyS0,115200n8 console=tty1 panic=-1 snapd.xkb="uk,pc105,basic,compat"$'
+  get_kcmdline | MATCH '^snapd_recovery_mode=run console=ttyS0,115200n8 console=tty1 panic=-1 snapd.xkb="uk,pc105,basic,compat" snapd.xkb.full="uk[|]pc105[|]basic[|]compat"$'
   get_kcmdline | NOMATCH "eg"
 
   reboot
   get_pending | MATCH "^false$"
-  get_snapd_xkb | MATCH '^snapd\.xkb="eg,pc105,basic,compat"$'
+  get_snapd_xkb | MATCH '^snapd\.xkb="eg,pc105,basic,compat" snapd\.xkb\.full="eg[|]pc105[|]basic[|]compat"$'
   get_modeenv | MATCH "eg,pc105,basic,compat"
-  get_kcmdline | MATCH '^snapd_recovery_mode=run console=ttyS0,115200n8 console=tty1 panic=-1 snapd.xkb="eg,pc105,basic,compat"$'
+  get_kcmdline | MATCH '^snapd_recovery_mode=run console=ttyS0,115200n8 console=tty1 panic=-1 snapd.xkb="eg,pc105,basic,compat" snapd.xkb.full="eg[|]pc105[|]basic[|]compat"$'

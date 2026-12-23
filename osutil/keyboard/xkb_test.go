@@ -94,13 +94,44 @@ func (s *xkbTestSuite) SetUpTest(c *C) {
 }
 
 func (s *xkbTestSuite) TestXKBConfigKernelCommandLineFragment(c *C) {
-	config := keyboard.XKBConfig{
-		Model:    "pc105",
-		Variants: []string{"", "bksl", ""},
-		Layouts:  []string{"us", "cz", "de"},
-		Options:  []string{"grp:alt_shift_toggle", "terminate:ctrl_alt_bksp"},
+	tcs := []struct {
+		config   keyboard.XKBConfig
+		expected string
+	}{
+		{
+			config: keyboard.XKBConfig{
+				Model:    "pc105",
+				Variants: []string{"", "bksl", ""},
+				Layouts:  []string{"us", "cz", "de"},
+				Options:  []string{"grp:alt_shift_toggle", "terminate:ctrl_alt_bksp"},
+			},
+			expected: `snapd.xkb="us,pc105,,grp:alt_shift_toggle,terminate:ctrl_alt_bksp" snapd.xkb.full="us,cz,de|pc105|,bksl,|grp:alt_shift_toggle,terminate:ctrl_alt_bksp"`,
+		},
+		{
+			config: keyboard.XKBConfig{
+				Model:   "pc105",
+				Layouts: []string{"fr"},
+			},
+			expected: `snapd.xkb="fr,pc105,," snapd.xkb.full="fr|pc105||"`,
+		},
+		{
+			config: keyboard.XKBConfig{
+				Model:    "pc105",
+				Layouts:  []string{"fr", "us"},
+				Variants: []string{"", "dvorak"},
+				Options:  []string{"grp:alt_shift_toggle"},
+			},
+			expected: `snapd.xkb="fr,pc105,,grp:alt_shift_toggle" snapd.xkb.full="fr,us|pc105|,dvorak|grp:alt_shift_toggle"`,
+		},
+		{
+			config:   keyboard.XKBConfig{},
+			expected: `snapd.xkb=",,,"`,
+		},
 	}
-	c.Assert(config.KernelCommandLineFragment(), Equals, `snapd.xkb="us,pc105,,grp:alt_shift_toggle,terminate:ctrl_alt_bksp"`)
+
+	for i, tc := range tcs {
+		c.Check(tc.config.KernelCommandLineFragment(), Equals, tc.expected, Commentf("tc[%d] failed", i))
+	}
 }
 
 func (s *xkbTestSuite) TestCurrentXKBConfig(c *C) {
@@ -119,7 +150,7 @@ func (s *xkbTestSuite) TestCurrentXKBConfig(c *C) {
 		Layouts:  []string{"us", "cz", "de"},
 		Options:  []string{"grp:alt_shift_toggle", "terminate:ctrl_alt_bksp"},
 	})
-	c.Assert(config.KernelCommandLineFragment(), Equals, `snapd.xkb="us,pc105,,grp:alt_shift_toggle,terminate:ctrl_alt_bksp"`)
+	c.Assert(config.KernelCommandLineFragment(), Equals, `snapd.xkb="us,pc105,,grp:alt_shift_toggle,terminate:ctrl_alt_bksp" snapd.xkb.full="us,cz,de|pc105|,bksl,|grp:alt_shift_toggle,terminate:ctrl_alt_bksp"`)
 
 	// defaults
 	s.mockDBusProperties = map[string]any{
@@ -187,6 +218,79 @@ func (s *xkbTestSuite) TestCurrentXKBConfigErrors(c *C) {
 		},
 		{
 			properties: map[string]any{
+				"X11Model":   "pc105|pc104",
+				"X11Layout":  "us",
+				"X11Variant": "",
+				"X11Options": "",
+			},
+			expectedErr: `cannot parse XKB configuration: model cannot contain '\|' or '"': found "pc105\|pc104"`,
+		},
+		{
+			properties: map[string]any{
+				"X11Model":   "pc105",
+				"X11Layout":  "us|cz",
+				"X11Variant": "",
+				"X11Options": "",
+			},
+			expectedErr: `cannot parse XKB configuration: layout cannot contain '\|' or '"': found "us\|cz"`,
+		},
+		{
+			properties: map[string]any{
+				"X11Model":   "pc105",
+				"X11Layout":  "us cz",
+				"X11Variant": "",
+				"X11Options": "",
+			},
+			expectedErr: `cannot parse XKB configuration: layout cannot contain whitespace: found "us cz"`,
+		},
+		{
+			properties: map[string]any{
+				"X11Model":   "pc105",
+				"X11Layout":  "us+dvorak",
+				"X11Variant": "",
+				"X11Options": "",
+			},
+			expectedErr: `cannot parse XKB configuration: layout cannot contain '\+': found "us\+dvorak"`,
+		},
+		{
+			properties: map[string]any{
+				"X11Model":   "pc105",
+				"X11Layout":  "us",
+				"X11Variant": "dvorak+intl",
+				"X11Options": "",
+			},
+			expectedErr: `cannot parse XKB configuration: variant cannot contain '\+': found "dvorak\+intl"`,
+		},
+		{
+			properties: map[string]any{
+				"X11Model":   "pc105",
+				"X11Layout":  "us",
+				"X11Variant": "",
+				"X11Options": "grp:alt_shift_toggle|bad",
+			},
+			expectedErr: `cannot parse XKB configuration: option cannot contain '\|' or '"': found "grp:alt_shift_toggle\|bad"`,
+		},
+		{
+			properties: map[string]any{
+				"X11Model":   "pc105",
+				"X11Layout":  "us",
+				"X11Variant": "",
+				"X11Options": "grp:alt shift",
+			},
+			expectedErr: `cannot parse XKB configuration: option cannot contain whitespace: found "grp:alt shift"`,
+		},
+		{
+			// Characters that are valid in XKB names and options must
+			// keep working.
+			properties: map[string]any{
+				"X11Model":   "pc105",
+				"X11Layout":  "fr,us",
+				"X11Variant": ",dvorak-intl",
+				"X11Options": "grp:alt_shift_toggle,compose:ralt,caps:escape",
+			},
+		},
+		{
+			properties: map[string]any{
 				"X11Model":   1,
 				"X11Layout":  "",
 				"X11Variant": "",
@@ -250,6 +354,96 @@ func (s *xkbTestSuite) TestXKBConfigValidate(c *C) {
 				Options:  []string{"terminate:ctrl_alt_bksp"},
 			},
 			expectedErr: `variant cannot contain ',': found ",bksl"`,
+		},
+		{
+			config: keyboard.XKBConfig{
+				Model:   "pc105|pc104",
+				Layouts: []string{"us"},
+			},
+			expectedErr: `model cannot contain '\|' or '"': found "pc105\|pc104"`,
+		},
+		{
+			config: keyboard.XKBConfig{
+				Model:   `pc105"`,
+				Layouts: []string{"us"},
+			},
+			expectedErr: `model cannot contain '\|' or '"': found "pc105\\""`,
+		},
+		{
+			config: keyboard.XKBConfig{
+				Model:   "pc 105",
+				Layouts: []string{"us"},
+			},
+			expectedErr: `model cannot contain whitespace: found "pc 105"`,
+		},
+		{
+			config: keyboard.XKBConfig{
+				Model:   "pc105",
+				Layouts: []string{"us|cz"},
+			},
+			expectedErr: `layout cannot contain '\|' or '"': found "us\|cz"`,
+		},
+		{
+			config: keyboard.XKBConfig{
+				Model:   "pc105",
+				Layouts: []string{`us"`},
+			},
+			expectedErr: `layout cannot contain '\|' or '"': found "us\\""`,
+		},
+		{
+			config: keyboard.XKBConfig{
+				Model:   "pc105",
+				Layouts: []string{"us cz"},
+			},
+			expectedErr: `layout cannot contain whitespace: found "us cz"`,
+		},
+		{
+			config: keyboard.XKBConfig{
+				Model:   "pc105",
+				Layouts: []string{"us+dvorak"},
+			},
+			expectedErr: `layout cannot contain '\+': found "us\+dvorak"`,
+		},
+		{
+			config: keyboard.XKBConfig{
+				Model:    "pc105",
+				Layouts:  []string{"us"},
+				Variants: []string{"dvorak+intl"},
+			},
+			expectedErr: `variant cannot contain '\+': found "dvorak\+intl"`,
+		},
+		{
+			config: keyboard.XKBConfig{
+				Model:   "pc105",
+				Layouts: []string{"us"},
+				Options: []string{"grp:alt_shift_toggle|bad"},
+			},
+			expectedErr: `option cannot contain '\|' or '"': found "grp:alt_shift_toggle\|bad"`,
+		},
+		{
+			config: keyboard.XKBConfig{
+				Model:   "pc105",
+				Layouts: []string{"us"},
+				Options: []string{`grp:alt_shift"toggle`},
+			},
+			expectedErr: `option cannot contain '\|' or '"': found "grp:alt_shift\\"toggle"`,
+		},
+		{
+			config: keyboard.XKBConfig{
+				Model:   "pc105",
+				Layouts: []string{"us"},
+				Options: []string{"grp:alt shift"},
+			},
+			expectedErr: `option cannot contain whitespace: found "grp:alt shift"`,
+		},
+		{
+			// Valid XKB name and option characters must be accepted.
+			config: keyboard.XKBConfig{
+				Model:    "pc105",
+				Layouts:  []string{"fr", "us"},
+				Variants: []string{"", "dvorak-intl"},
+				Options:  []string{"grp:alt_shift_toggle", "compose:ralt", "caps:escape", "foo+bar", "baz-qux_1"},
+			},
 		},
 	}
 

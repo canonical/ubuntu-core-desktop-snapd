@@ -30,8 +30,11 @@ fi
 
 set --
 
-# We cannot use ANSI-C quoting (e.g. $'\n') in busybox-initramfs
-whitespaces="$(printf '\t\n\v\f\r \xA0')"
+# We cannot use ANSI-C quoting (e.g. $'\n') in busybox-initramfs.
+# Use an octal escape for the non-breaking space: dash's printf does not
+# understand \xNN and would otherwise put the literal characters "\xA0"
+# into the set, making 'x', 'A', '0' and '\' count as whitespace.
+whitespaces="$(printf '\t\n\v\f\r \240')"
 in_quote=no
 param=
 current="${cmdline}"

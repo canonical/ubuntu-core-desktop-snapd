@@ -943,7 +943,7 @@ func (s *deviceMgrInstallAPISuite) testInstallSetupStorageEncryption(c *C, isSup
 		c.Check(dataFound, Equals, true)
 		if withKeyboardConfig {
 			c.Check(extraSnapdKernelCommandLineFragments, DeepEquals, map[string]string{
-				"xkb": `snapd.xkb="eg,pc105,,grp:alt_shift_toggle"`,
+				"xkb": `snapd.xkb="eg,pc105,,grp:alt_shift_toggle" snapd.xkb.full="eg|pc105||grp:alt_shift_toggle"`,
 			})
 		} else {
 			c.Check(extraSnapdKernelCommandLineFragments, HasLen, 0)

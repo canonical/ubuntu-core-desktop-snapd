@@ -2987,7 +2987,7 @@ func (s *deviceMgrSuite) TestEnsureEarlyBootXKBConfigUpdatedOnHybrid(c *C) {
 	c.Assert(called, Equals, 1)
 
 	s.state.Lock()
-	checkExtraSnapdFragments(c, s.state, map[string]string{"xkb": `snapd.xkb="uk,pc105,,"`})
+	checkExtraSnapdFragments(c, s.state, map[string]string{"xkb": `snapd.xkb="uk,pc105,," snapd.xkb.full="uk|pc105||"`})
 	checkPendingExtraSnapdFragments(c, s.state, true)
 	s.state.Set("kcmdline-pending-extra-snapd-fragments", false)
 	s.state.Unlock()
@@ -2996,7 +2996,7 @@ func (s *deviceMgrSuite) TestEnsureEarlyBootXKBConfigUpdatedOnHybrid(c *C) {
 	mockConf.Layouts = []string{"us"}
 	ensureCallback(&mockConf)
 	s.state.Lock()
-	checkExtraSnapdFragments(c, s.state, map[string]string{"xkb": `snapd.xkb="us,pc104,,"`})
+	checkExtraSnapdFragments(c, s.state, map[string]string{"xkb": `snapd.xkb="us,pc104,," snapd.xkb.full="us|pc104||"`})
 	checkPendingExtraSnapdFragments(c, s.state, true)
 	s.state.Set("kcmdline-pending-extra-snapd-fragments", false)
 	s.state.Unlock()
@@ -3004,7 +3004,7 @@ func (s *deviceMgrSuite) TestEnsureEarlyBootXKBConfigUpdatedOnHybrid(c *C) {
 	// Run one more time with args unchanged, nothing should be logged
 	ensureCallback(&mockConf)
 	s.state.Lock()
-	checkExtraSnapdFragments(c, s.state, map[string]string{"xkb": `snapd.xkb="us,pc104,,"`})
+	checkExtraSnapdFragments(c, s.state, map[string]string{"xkb": `snapd.xkb="us,pc104,," snapd.xkb.full="us|pc104||"`})
 	checkPendingExtraSnapdFragments(c, s.state, false)
 	s.state.Set("kcmdline-pending-extra-snapd-fragments", false)
 	s.state.Unlock()
@@ -3061,7 +3061,7 @@ func (s *deviceMgrSuite) TestEnsureEarlyBootXKBConfigUpdatedOnCoreDesktop(c *C) 
 	c.Assert(called, Equals, 1)
 
 	s.state.Lock()
-	checkExtraSnapdFragments(c, s.state, map[string]string{"xkb": `snapd.xkb="uk,pc105,,"`})
+	checkExtraSnapdFragments(c, s.state, map[string]string{"xkb": `snapd.xkb="uk,pc105,," snapd.xkb.full="uk|pc105||"`})
 	checkPendingExtraSnapdFragments(c, s.state, true)
 	s.state.Unlock()
 
@@ -3086,7 +3086,7 @@ func (s *deviceMgrSuite) TestEnsureEarlyBootXKBConfigUpdatedOnCoreDesktop(c *C) 
 	ensureCallback(&mockConf)
 
 	s.state.Lock()
-	checkExtraSnapdFragments(c, s.state, map[string]string{"xkb": `snapd.xkb="us,pc104,,"`})
+	checkExtraSnapdFragments(c, s.state, map[string]string{"xkb": `snapd.xkb="us,pc104,," snapd.xkb.full="us|pc104||"`})
 	checkPendingExtraSnapdFragments(c, s.state, true)
 	s.state.Unlock()
 

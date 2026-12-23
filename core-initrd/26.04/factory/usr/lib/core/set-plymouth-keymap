@@ -2,30 +2,124 @@
 
 set -eu
 
-# Keymap has the structure layout,model,variant,options
-xkb_list="$(/usr/libexec/core/get-arg snapd.xkb || true)"
+# The initrd build installs get-arg and xkb-data at these paths. The
+# variables can be overridden so the script can be exercised outside the
+# initramfs.
+GET_ARG="${GET_ARG:-/usr/libexec/core/get-arg}"
+XKB_SYMBOLS="${XKB_SYMBOLS:-/usr/share/X11/xkb/symbols}"
+DESTDIR="${DESTDIR:-}"
 
-[ -z "$xkb_list" ] && exit 0
+# parse_xkb_value VALUE SEPARATOR
+#
+# Splits VALUE on SEPARATOR into the global layouts, model, variants and
+# options variables and validates the result. Returns 1 if VALUE is not a
+# valid XKB specification.
+#
+# The character checks matter: an unknown layout or variant makes
+# xkbcommon fail to compile the whole keymap, which leaves Plymouth with
+# no input devices and makes the FDE unlock prompt unusable. Every layout
+# must therefore exist in the initrd's xkb-data.
+parse_xkb_value() {
+    spec="$1"
+    separator="$2"
 
-# Multiple options are allowed, this will read everything after the 
-# fourth value into options while preserving commas
-IFS=',' 
-read -r layout model variant options <<EOF
-$xkb_list
+    old_ifs="$IFS"
+    IFS="$separator" read -r layouts model variants options <<EOF
+$spec
 EOF
+    IFS="$old_ifs"
+
+    case "$model" in
+        *[!A-Za-z0-9_-]*) return 1 ;;
+    esac
+    case "$layouts" in
+        ""|*[!A-Za-z0-9_,-]*) return 1 ;;
+    esac
+    # Require at least one real layout name, not just separators.
+    case "$layouts" in
+        *[A-Za-z0-9_]*) : ;;
+        *) return 1 ;;
+    esac
+    case "$variants" in
+        *[!A-Za-z0-9_,-]*) return 1 ;;
+    esac
+    case "$options" in
+        *[!A-Za-z0-9_:,+-]*) return 1 ;;
+    esac
+
+    remaining="$layouts"
+    while [ -n "$remaining" ]; do
+        case "$remaining" in
+            *,*)
+                layout="${remaining%%,*}"
+                remaining="${remaining#*,}"
+                ;;
+            *)
+                layout="$remaining"
+                remaining=""
+                ;;
+        esac
+        [ -n "$layout" ] || return 1
+        [ -f "$XKB_SYMBOLS/$layout" ] || return 1
+    done
+
+    return 0
+}
+
+# Prefer the complete specification, fall back to the legacy
+# single-layout argument. If either argument was present but invalid, use
+# US rather than leaving Plymouth without a keymap.
+full_spec="$("$GET_ARG" snapd.xkb.full || true)"
+legacy_spec="$("$GET_ARG" snapd.xkb || true)"
+
+if [ -n "$full_spec" ] && parse_xkb_value "$full_spec" '|'; then
+    :
+elif [ -n "$legacy_spec" ] && parse_xkb_value "$legacy_spec" ','; then
+    :
+elif [ -n "$full_spec" ] || [ -n "$legacy_spec" ]; then
+    layouts="us"
+    model=""
+    variants=""
+    options=""
+else
+    # No snapd.xkb argument at all: leave any existing configuration
+    # alone.
+    exit 0
+fi
+
+# Keep the user's layout first and append a US fallback, so a layout
+# without ASCII digits on the main block still has a reachable digit
+# layout. XKB variants are positional, so pad the variant list.
+case ",$layouts," in
+    *,us,*) : ;;
+    *)
+        layouts="$layouts,us"
+        [ -z "$variants" ] || variants="$variants,"
+        ;;
+esac
+
+# Plymouth has no layout selector of its own, it can only switch groups
+# through an XKB group option.
+case "$layouts" in
+    *,*)
+        case ",$options," in
+            *,grp:*) : ;;
+            *) options="${options:+$options,}grp:alt_shift_toggle" ;;
+        esac
+        ;;
+esac
 
 # /etc/default is not created by default
-mkdir -p /etc/default
-cat << EOF > /etc/default/keyboard
+mkdir -p "${DESTDIR}/etc/default"
+cat << EOF > "${DESTDIR}/etc/default/keyboard"
 # KEYBOARD CONFIGURATION FILE
 # THIS FILE WAS AUTOMATICALLY CREATED
 # BY THE "snapd.xkb" KERNEL ARGUMENT
 
 XKBMODEL="${model}"
-XKBLAYOUT="${layout}"
-XKBVARIANT="${variant}"
+XKBLAYOUT="${layouts}"
+XKBVARIANT="${variants}"
 XKBOPTIONS="${options}"
 
 BACKSPACE="guess"
 EOF
-

@@ -28,6 +28,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"unicode"
 
 	"github.com/godbus/dbus/v5"
 
@@ -44,11 +45,36 @@ type XKBConfig struct {
 	Options  []string
 }
 
+// checkXKBFieldChars rejects characters that cannot be represented in
+// the kernel command line encoding or that xkbcommon does not accept in
+// a layout or variant name. A malformed value would make xkbcommon fail
+// to compile the keymap, which leaves Plymouth without input devices and
+// makes the FDE unlock prompt unusable.
+func checkXKBFieldChars(field, value, extraForbidden string) error {
+	if strings.ContainsAny(value, "|\"") {
+		return fmt.Errorf(`%s cannot contain '|' or '"': found %q`, field, value)
+	}
+	if strings.IndexFunc(value, unicode.IsSpace) >= 0 {
+		return fmt.Errorf("%s cannot contain whitespace: found %q", field, value)
+	}
+	if strings.ContainsAny(value, extraForbidden) {
+		for _, r := range value {
+			if strings.ContainsRune(extraForbidden, r) {
+				return fmt.Errorf("%s cannot contain '%c': found %q", field, r, value)
+			}
+		}
+	}
+	return nil
+}
+
 // Validates that this is a valid XKB config that can be parsed
 // by Plymouth.
 func (c *XKBConfig) Validate() error {
 	if strings.Contains(c.Model, ",") {
 		return fmt.Errorf("model cannot contain ',': found %q", c.Model)
+	}
+	if err := checkXKBFieldChars("model", c.Model, ""); err != nil {
+		return err
 	}
 	if len(c.Variants) != 0 && len(c.Variants) != len(c.Layouts) {
 		return fmt.Errorf("layouts and variants do not have the same length")
@@ -57,24 +83,41 @@ func (c *XKBConfig) Validate() error {
 		if strings.Contains(layout, ",") {
 			return fmt.Errorf("layout cannot contain ',': found %q", layout)
 		}
+		if err := checkXKBFieldChars("layout", layout, "+"); err != nil {
+			return err
+		}
 	}
 	for _, variant := range c.Variants {
 		if strings.Contains(variant, ",") {
 			return fmt.Errorf("variant cannot contain ',': found %q", variant)
+		}
+		if err := checkXKBFieldChars("variant", variant, "+"); err != nil {
+			return err
+		}
+	}
+	for _, option := range c.Options {
+		if err := checkXKBFieldChars("option", option, ""); err != nil {
+			return err
 		}
 	}
 	// XXX: Should we check that the model and layouts are always set?
 	return nil
 }
 
-// KernelCommandLineFragment returns a simplified XKB configuration kernel
-// cmdline fragment that can be parsed by plymouth-set-keymap.service.
+// KernelCommandLineFragment returns the XKB configuration kernel cmdline
+// fragment that is parsed by plymouth-set-keymap.service.
 //
-// XKB config can each have multiple comma separated values
-// but for early boot this is simplified and only the first
-// value is considered to be able to compactly join the config
-// fields using a comma-separator except for XKBOPTIONS=
-// which is appended to the end as is.
+// Two arguments are emitted. The legacy snapd.xkb argument is kept
+// byte-for-byte compatible with older initrds and can only carry a single
+// layout and variant:
+//
+//	snapd.xkb="us,pc105,,grp:alt_shift_toggle,terminate:ctrl_alt_bksp"
+//
+// The snapd.xkb.full argument carries the complete XKB configuration. Its
+// fields are separated by '|' so that the commas inside XKBLAYOUT and
+// XKBVARIANT are not ambiguous:
+//
+//	snapd.xkb.full="us,cz,de|pc105|,bksl,|grp:alt_shift_toggle,terminate:ctrl_alt_bksp"
 //
 // A typical XKB configuration looks something like this:
 //
@@ -85,12 +128,8 @@ func (c *XKBConfig) Validate() error {
 //	XKBOPTIONS="grp:alt_shift_toggle,terminate:ctrl_alt_bksp"
 //	-------------------------
 //
-// This example would be simplified to the following kernel cmdline
-// fragment:
-// snapd.xkb="us,pc105,,grp:alt_shift_toggle,terminate:ctrl_alt_bksp"
-//
-// Note that order is important and plymouth-set-keymap.service
-// must match this ordering when parsing: layout,model,variant,option(s).
+// snapd.xkb.full is omitted when no layout is configured, in which case
+// only the legacy argument is emitted.
 func (c *XKBConfig) KernelCommandLineFragment() string {
 	var layout, variant string
 	if len(c.Layouts) > 0 {
@@ -102,7 +141,14 @@ func (c *XKBConfig) KernelCommandLineFragment() string {
 	opts := strings.Join(c.Options, ",")
 
 	simplified := fmt.Sprintf(`"%s,%s,%s,%s"`, layout, c.Model, variant, opts)
-	return fmt.Sprintf("snapd.xkb=%s", simplified)
+	fragment := fmt.Sprintf("snapd.xkb=%s", simplified)
+	if len(c.Layouts) > 0 {
+		full := fmt.Sprintf(`"%s|%s|%s|%s"`,
+			strings.Join(c.Layouts, ","), c.Model,
+			strings.Join(c.Variants, ","), opts)
+		fragment += fmt.Sprintf(" snapd.xkb.full=%s", full)
+	}
+	return fragment
 }
 
 func CurrentXKBConfig() (*XKBConfig, error) {
