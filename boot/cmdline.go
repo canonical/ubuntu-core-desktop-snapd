@@ -22,6 +22,7 @@ package boot
 import (
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/snapcore/snapd/asserts"
 	"github.com/snapcore/snapd/bootloader"
@@ -89,7 +90,9 @@ func ModeAndRecoverySystemFromKernelCommandLine() (mode, sysLabel string, err er
 	return mode, sysLabel, nil
 }
 
-var errBootConfigNotManaged = errors.New("boot config is not managed")
+// ErrBootConfigNotManaged is returned when the bootloader of the system
+// cannot manage its own boot configuration.
+var ErrBootConfigNotManaged = errors.New("boot config is not managed")
 
 func getBootloaderManagingItsAssets(where string, opts *bootloader.Options) (bootloader.TrustedAssetsBootloader, error) {
 	bl, err := bootloader.Find(where, opts)
@@ -99,7 +102,7 @@ func getBootloaderManagingItsAssets(where string, opts *bootloader.Options) (boo
 	mbl, ok := bl.(bootloader.TrustedAssetsBootloader)
 	if !ok {
 		// the bootloader cannot manage its scripts
-		return nil, errBootConfigNotManaged
+		return nil, ErrBootConfigNotManaged
 	}
 	return mbl, nil
 }
@@ -175,7 +178,7 @@ func composeCommandLine(currentOrCandidate int, mode, system, gadgetDirOrSnapPat
 	}
 	mbl, err := getBootloaderManagingItsAssets(bootloaderRootDir, opts)
 	if err != nil {
-		if err == errBootConfigNotManaged {
+		if err == ErrBootConfigNotManaged {
 			return "", nil
 		}
 		return "", err
@@ -398,4 +401,34 @@ func kernelCommandLinesForResealWithFallback(modeenv *Modeenv) (cmdlines []strin
 		return nil, err
 	}
 	return []string{cmdline}, nil
+}
+
+// BootCommandLineHasFragment reports whether the run-mode boot configuration
+// that will be used on the next boot carries fragment in its kernel command
+// line.
+//
+// Only snapd_full_cmdline_args is inspected: the managed boot config passes
+// that variable to the kernel and leaves snapd_extra_cmdline_args empty. The
+// fragment is matched verbatim, including any quoting, so callers should pass
+// the exact string produced by keyboard.XKBConfig.KernelCommandLineFragment.
+//
+// The bootloader lookup is the same one used by
+// UpdateCommandLineForGadgetComponent, so the value read here is the value
+// that the update-gadget-cmdline task writes.
+func BootCommandLineHasFragment(fragment string) (bool, error) {
+	if fragment == "" {
+		return false, fmt.Errorf("internal error: empty kernel command line fragment")
+	}
+	opts := &bootloader.Options{
+		Role: bootloader.RoleRunMode,
+	}
+	tbl, err := getBootloaderManagingItsAssets("", opts)
+	if err != nil {
+		return false, err
+	}
+	vars, err := tbl.GetBootVars("snapd_full_cmdline_args")
+	if err != nil {
+		return false, err
+	}
+	return strings.Contains(vars["snapd_full_cmdline_args"], fragment), nil
 }

@@ -35,6 +35,7 @@ type (
 	RootAccess                   = rootAccess
 	SnapAccess                   = snapAccess
 	InterfaceOpenAccess          = interfaceOpenAccess
+	InterfaceSnapAccess          = interfaceSnapAccess
 	InterfaceAuthenticatedAccess = interfaceAuthenticatedAccess
 	InterfaceProviderRootAccess  = interfaceProviderRootAccess
 	InterfaceRootAccess          = interfaceRootAccess

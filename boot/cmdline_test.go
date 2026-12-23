@@ -20,6 +20,7 @@
 package boot_test
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -507,4 +508,87 @@ volumes:
 			c.Assert(err, ErrorMatches, tc.errMsg)
 		}
 	}
+}
+
+func (s *kernelCommandLineSuite) TestBootCommandLineHasFragment(c *C) {
+	const fragment = `snapd.xkb="fr,pc105,," snapd.xkb.full="fr|pc105||"`
+
+	tbl := bootloadertest.Mock("btloader", c.MkDir()).WithTrustedAssets()
+	tbl.BootVars["snapd_full_cmdline_args"] = `snapd_recovery_mode=run console=ttyS0 panic=-1 ` + fragment
+	bootloader.Force(tbl)
+	defer bootloader.Force(nil)
+
+	committed, err := boot.BootCommandLineHasFragment(fragment)
+	c.Assert(err, IsNil)
+	c.Check(committed, Equals, true)
+
+	// The match is exact, including the quoting.
+	committed, err = boot.BootCommandLineHasFragment(`snapd.xkb="fr,pc105,"`)
+	c.Assert(err, IsNil)
+	c.Check(committed, Equals, false)
+}
+
+func (s *kernelCommandLineSuite) TestBootCommandLineHasFragmentAbsent(c *C) {
+	const fragment = `snapd.xkb="fr,pc105,,"`
+
+	tbl := bootloadertest.Mock("btloader", c.MkDir()).WithTrustedAssets()
+	tbl.BootVars["snapd_full_cmdline_args"] = `snapd_recovery_mode=run console=ttyS0 panic=-1 snapd.xkb="us,pc105,,"`
+	bootloader.Force(tbl)
+	defer bootloader.Force(nil)
+
+	committed, err := boot.BootCommandLineHasFragment(fragment)
+	c.Assert(err, IsNil)
+	c.Check(committed, Equals, false)
+}
+
+func (s *kernelCommandLineSuite) TestBootCommandLineHasFragmentMissingVariable(c *C) {
+	tbl := bootloadertest.Mock("btloader", c.MkDir()).WithTrustedAssets()
+	bootloader.Force(tbl)
+	defer bootloader.Force(nil)
+
+	committed, err := boot.BootCommandLineHasFragment(`snapd.xkb="fr,pc105,,"`)
+	c.Assert(err, IsNil)
+	c.Check(committed, Equals, false)
+}
+
+func (s *kernelCommandLineSuite) TestBootCommandLineHasFragmentIgnoresExtraCmdlineArgs(c *C) {
+	// The managed boot config leaves snapd_extra_cmdline_args empty and
+	// only passes snapd_full_cmdline_args to the kernel.
+	const fragment = `snapd.xkb="fr,pc105,,"`
+
+	tbl := bootloadertest.Mock("btloader", c.MkDir()).WithTrustedAssets()
+	tbl.BootVars["snapd_extra_cmdline_args"] = fragment
+	bootloader.Force(tbl)
+	defer bootloader.Force(nil)
+
+	committed, err := boot.BootCommandLineHasFragment(fragment)
+	c.Assert(err, IsNil)
+	c.Check(committed, Equals, false)
+}
+
+func (s *kernelCommandLineSuite) TestBootCommandLineHasFragmentTornGrubenv(c *C) {
+	tbl := bootloadertest.Mock("btloader", c.MkDir()).WithTrustedAssets()
+	tbl.GetErr = errors.New("torn grubenv")
+	bootloader.Force(tbl)
+	defer bootloader.Force(nil)
+
+	committed, err := boot.BootCommandLineHasFragment(`snapd.xkb="fr,pc105,,"`)
+	c.Assert(err, ErrorMatches, "torn grubenv")
+	c.Check(committed, Equals, false)
+}
+
+func (s *kernelCommandLineSuite) TestBootCommandLineHasFragmentNotManaged(c *C) {
+	bl := bootloadertest.Mock("btloader", c.MkDir())
+	bootloader.Force(bl)
+	defer bootloader.Force(nil)
+
+	committed, err := boot.BootCommandLineHasFragment(`snapd.xkb="fr,pc105,,"`)
+	c.Assert(err, Equals, boot.ErrBootConfigNotManaged)
+	c.Check(committed, Equals, false)
+}
+
+func (s *kernelCommandLineSuite) TestBootCommandLineHasFragmentEmptyFragment(c *C) {
+	committed, err := boot.BootCommandLineHasFragment("")
+	c.Assert(err, ErrorMatches, "internal error: empty kernel command line fragment")
+	c.Check(committed, Equals, false)
 }

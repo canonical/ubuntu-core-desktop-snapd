@@ -25,6 +25,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/snapcore/snapd/asserts"
@@ -33,6 +34,7 @@ import (
 	"github.com/snapcore/snapd/logger"
 	"github.com/snapcore/snapd/osutil"
 	"github.com/snapcore/snapd/overlord/configstate/config"
+	"github.com/snapcore/snapd/overlord/install"
 	"github.com/snapcore/snapd/overlord/snapstate"
 	"github.com/snapcore/snapd/overlord/state"
 	"github.com/snapcore/snapd/strutil"
@@ -42,6 +44,11 @@ type extraSnapdKernelCommandLineFragmentID string
 
 const (
 	extraSnapdKernelCommandLineFragmentXKB extraSnapdKernelCommandLineFragmentID = "xkb"
+
+	// applyExtraSnapdKernelCommandLineFragmentsChangeKind is the kind of
+	// the change that applies pending extra snapd kernel command line
+	// fragments to the run-mode boot configuration.
+	applyExtraSnapdKernelCommandLineFragmentsChangeKind = "apply-extra-snapd-kcmdline-fragments"
 )
 
 // expectedInstallTimeFragmentIDs lists the fragment IDs that may be initialized
@@ -290,4 +297,270 @@ func buildAppendedKernelCommandLine(t *state.Task, gd *gadget.GadgetData, device
 	logger.Debugf("appended kernel command line part is %q", cmdlineAppend)
 
 	return cmdlineAppend, nil
+}
+
+// EarlyBootXKBState describes snapd's view of the early boot XKB kernel
+// command line fragment. It does not include the boot configuration itself,
+// which is read from the bootloader separately.
+type EarlyBootXKBState struct {
+	// Supported is true when this system supports the early boot XKB
+	// kernel command line fragment.
+	Supported bool
+	// UnsupportedReason explains why Supported is false.
+	UnsupportedReason string
+	// Seeded is true when the system has finished seeding. The fragment
+	// cannot be stored in state before that.
+	Seeded bool
+	// Fragment is the fragment currently stored in snapd state.
+	Fragment string
+	// Pending is true when the fragment has not been applied to the boot
+	// configuration yet.
+	Pending bool
+	// ChangeID and ChangeStatus describe the latest change that applies
+	// the fragments, when one exists.
+	ChangeID     string
+	ChangeStatus string
+	ChangeError  string
+	// Busy is true when a change that needs to run exclusively prevents
+	// creating the change that applies the fragments.
+	Busy       bool
+	BusyReason string
+}
+
+func isSeeded(st *state.State) (bool, error) {
+	var seeded bool
+	if err := st.Get("seeded", &seeded); err != nil && !errors.Is(err, state.ErrNoState) {
+		return false, err
+	}
+	return seeded, nil
+}
+
+// earlyBootXKBConfigSupported returns whether the early boot XKB kernel
+// command line fragment is supported on this system. The state lock must be
+// held.
+func (m *DeviceManager) earlyBootXKBConfigSupported() (supported bool, reason string, err error) {
+	if m.SystemMode(SysHasModeenv) != "run" {
+		return false, "the system is not running in run mode", nil
+	}
+	supported, err = install.CheckQuestingRelease()
+	if err != nil {
+		return false, "", err
+	}
+	if !supported {
+		return false, "early boot XKB configuration is not supported on this release", nil
+	}
+	return true, "", nil
+}
+
+// changeIDGreater reports whether change a was created after change b.
+func changeIDGreater(a, b *state.Change) bool {
+	ai, aerr := strconv.Atoi(a.ID())
+	bi, berr := strconv.Atoi(b.ID())
+	if aerr == nil && berr == nil {
+		return ai > bi
+	}
+	return a.SpawnTime().After(b.SpawnTime())
+}
+
+// latestExtraSnapdKernelCommandLineFragmentsChange returns the most recently
+// created change that applies extra snapd kernel command line fragments. The
+// state lock must be held.
+func latestExtraSnapdKernelCommandLineFragmentsChange(st *state.State) *state.Change {
+	var latest *state.Change
+	for _, chg := range st.Changes() {
+		if chg.Kind() != applyExtraSnapdKernelCommandLineFragmentsChangeKind {
+			continue
+		}
+		if latest == nil || changeIDGreater(chg, latest) {
+			latest = chg
+		}
+	}
+	return latest
+}
+
+// inFlightExtraSnapdKernelCommandLineFragmentsChange returns the change that
+// is currently applying extra snapd kernel command line fragments, if any.
+// The state lock must be held.
+func inFlightExtraSnapdKernelCommandLineFragmentsChange(st *state.State) *state.Change {
+	chg := latestExtraSnapdKernelCommandLineFragmentsChange(st)
+	if chg == nil || chg.Status().Ready() {
+		return nil
+	}
+	return chg
+}
+
+// applyPendingExtraSnapdKernelCommandLineFragments creates the change that
+// applies pending extra snapd kernel command line fragments, unless nothing is
+// pending or a change is already in flight. The state lock must be held. It
+// returns the change that will apply the fragments, or nil when nothing needs
+// to be applied.
+func (m *DeviceManager) applyPendingExtraSnapdKernelCommandLineFragments() (*state.Change, error) {
+	var pending bool
+	if err := m.state.Get(kcmdlinePendingExtraSnapdFragmentsKey, &pending); err != nil && !errors.Is(err, state.ErrNoState) {
+		return nil, err
+	}
+	if !pending {
+		// nothing to do
+		return nil, nil
+	}
+
+	// check whether there are other changes that need to run exclusively
+	if err := snapstate.CheckChangeConflictExclusiveKinds(m.state, ""); err != nil {
+		return nil, err
+	}
+
+	if chg := inFlightExtraSnapdKernelCommandLineFragmentsChange(m.state); chg != nil {
+		// avoid creating a change if one is already in-progress
+		return chg, nil
+	}
+
+	logger.Noticef("applying pending extra snapd kernel cmdline fragments")
+
+	summary := "Apply extra snapd kernel command line fragments"
+	t := m.state.NewTask("update-gadget-cmdline", summary)
+	// make sure the change does not trigger a system restart to avoid
+	// confusion and bad UX of implicit internal updates to fragment
+	// causing a restart (e.g. a keyboard layout update causing a
+	// sudden restart).
+	t.Set("from-extra-snapd-fragments", true)
+	chg := m.state.NewChange(applyExtraSnapdKernelCommandLineFragmentsChangeKind, summary)
+	chg.AddTask(t)
+	m.state.EnsureBefore(0)
+	return chg, nil
+}
+
+// forcePendingExtraSnapdFragments marks the extra snapd kernel command line
+// fragments as pending even when the fragment itself did not change, so that
+// a change rewriting the boot configuration is created. The state lock must
+// be held.
+func forcePendingExtraSnapdFragments(st *state.State) error {
+	var pending bool
+	if err := st.Get(kcmdlinePendingExtraSnapdFragmentsKey, &pending); err != nil && !errors.Is(err, state.ErrNoState) {
+		return err
+	}
+	if pending {
+		return nil
+	}
+	st.Set(kcmdlinePendingExtraSnapdFragmentsKey, true)
+	// Make sure the pending changes are picked up soon.
+	st.EnsureBefore(0)
+	return nil
+}
+
+// earlyBootXKBState returns snapd's view of the early boot XKB kernel command
+// line fragment. The state lock must be held.
+func (m *DeviceManager) earlyBootXKBState() (EarlyBootXKBState, error) {
+	var xkbState EarlyBootXKBState
+
+	supported, reason, err := m.earlyBootXKBConfigSupported()
+	if err != nil {
+		return xkbState, err
+	}
+	xkbState.Supported = supported
+	xkbState.UnsupportedReason = reason
+	if !supported {
+		return xkbState, nil
+	}
+
+	seeded, err := isSeeded(m.state)
+	if err != nil {
+		return xkbState, err
+	}
+	xkbState.Seeded = seeded
+	if !seeded {
+		return xkbState, nil
+	}
+
+	if _, err := DeviceCtx(m.state, nil, nil); err != nil {
+		return xkbState, err
+	}
+
+	var fragments map[extraSnapdKernelCommandLineFragmentID]string
+	if err := m.state.Get(kcmdlineExtraSnapdFragmentsKey, &fragments); err != nil && !errors.Is(err, state.ErrNoState) {
+		return xkbState, err
+	}
+	xkbState.Fragment = fragments[extraSnapdKernelCommandLineFragmentXKB]
+
+	var pending bool
+	if err := m.state.Get(kcmdlinePendingExtraSnapdFragmentsKey, &pending); err != nil && !errors.Is(err, state.ErrNoState) {
+		return xkbState, err
+	}
+	xkbState.Pending = pending
+
+	chg := latestExtraSnapdKernelCommandLineFragmentsChange(m.state)
+	if chg != nil {
+		xkbState.ChangeID = chg.ID()
+		xkbState.ChangeStatus = chg.Status().String()
+		if err := chg.Err(); err != nil {
+			xkbState.ChangeError = err.Error()
+		}
+	}
+
+	// A pending fragment with no change in flight is waiting for an
+	// exclusive change to finish before it can be applied.
+	if pending && (chg == nil || chg.Status().Ready()) {
+		err := snapstate.CheckChangeConflictExclusiveKinds(m.state, "")
+		if err != nil {
+			var conflict *snapstate.ChangeConflictError
+			if !errors.As(err, &conflict) {
+				return xkbState, err
+			}
+			xkbState.Busy = true
+			xkbState.BusyReason = err.Error()
+		}
+	}
+
+	return xkbState, nil
+}
+
+// GetEarlyBootXKBState returns snapd's view of the early boot XKB kernel
+// command line fragment. The state lock is taken internally.
+func (m *DeviceManager) GetEarlyBootXKBState() (EarlyBootXKBState, error) {
+	m.state.Lock()
+	defer m.state.Unlock()
+	return m.earlyBootXKBState()
+}
+
+// SyncEarlyBootXKBFragment stores fragment as the early boot XKB kernel
+// command line fragment and makes sure a change applying it exists. When
+// force is true the fragment is applied again even if it is unchanged, which
+// repairs a boot configuration that does not carry the fragment yet, for
+// example after a missing or stale grubenv. The state lock is taken
+// internally.
+func (m *DeviceManager) SyncEarlyBootXKBFragment(fragment string, force bool) (EarlyBootXKBState, error) {
+	if fragment == "" {
+		return EarlyBootXKBState{}, fmt.Errorf("internal error: empty early boot XKB kernel command line fragment")
+	}
+
+	m.state.Lock()
+	defer m.state.Unlock()
+
+	xkbState, err := m.earlyBootXKBState()
+	if err != nil {
+		return xkbState, err
+	}
+	if !xkbState.Supported || !xkbState.Seeded {
+		return xkbState, nil
+	}
+
+	if err := setExtraSnapdKernelCommandLineFragment(m.state, extraSnapdKernelCommandLineFragmentXKB, fragment); err != nil {
+		return xkbState, err
+	}
+	if force {
+		if err := forcePendingExtraSnapdFragments(m.state); err != nil {
+			return xkbState, err
+		}
+	}
+
+	if _, err := m.applyPendingExtraSnapdKernelCommandLineFragments(); err != nil {
+		// A change that needs to run exclusively can prevent creating the
+		// change for now. The fragment stays pending and the next ensure
+		// retries, so report it as a retryable state instead of failing.
+		var conflict *snapstate.ChangeConflictError
+		if !errors.As(err, &conflict) {
+			return xkbState, err
+		}
+	}
+
+	return m.earlyBootXKBState()
 }

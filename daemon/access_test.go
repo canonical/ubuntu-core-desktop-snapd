@@ -369,6 +369,46 @@ func (s *accessSuite) TestInterfaceOpenAccess(c *C) {
 	c.Check(ac.CheckAccess(s.d, nil, ucred, nil), DeepEquals, errForbidden)
 }
 
+func (s *accessSuite) TestInterfaceSnapAccess(c *C) {
+	var ac daemon.AccessChecker = daemon.InterfaceSnapAccess{Interfaces: []string{"snap-early-boot-xkb-control"}}
+
+	s.daemon(c)
+
+	ucred := &daemon.Ucrednet{Uid: 42, Pid: 100, Socket: dirs.SnapSocket}
+	restore := daemon.MockRequireInterfaceApiAccess(func(
+		d *daemon.Daemon, r *http.Request, u *daemon.Ucrednet, reqs daemon.InterfaceAccessReqs,
+	) *daemon.APIError {
+		c.Check(d, Equals, s.d)
+		c.Check(u, Equals, ucred)
+		c.Check(reqs, DeepEquals, daemon.InterfaceAccessReqs{
+			Interfaces: []string{"snap-early-boot-xkb-control"},
+			Plug:       true,
+		})
+		return nil
+	})
+	defer restore()
+
+	// Access from the snap socket with a connected plug is allowed.
+	c.Check(ac.CheckAccess(s.d, nil, ucred, nil), IsNil)
+
+	// The main snapd socket is rejected before the interface check, unlike
+	// interfaceOpenAccess.
+	mainUcred := &daemon.Ucrednet{Uid: 42, Pid: 100, Socket: dirs.SnapdSocket}
+	c.Check(ac.CheckAccess(s.d, nil, mainUcred, nil), DeepEquals, errForbidden)
+
+	// Missing peer credentials are rejected.
+	c.Check(ac.CheckAccess(s.d, nil, nil, nil), DeepEquals, errForbidden)
+
+	// Access is forbidden if the interface is not connected.
+	restore = daemon.MockRequireInterfaceApiAccess(func(
+		d *daemon.Daemon, r *http.Request, u *daemon.Ucrednet, req daemon.InterfaceAccessReqs,
+	) *daemon.APIError {
+		return errForbidden
+	})
+	defer restore()
+	c.Check(ac.CheckAccess(s.d, nil, ucred, nil), DeepEquals, errForbidden)
+}
+
 func (s *accessSuite) TestInterfaceAuthenticatedAccess(c *C) {
 	restore := daemon.MockCheckPolkitAction(func(r *http.Request, ucred *daemon.Ucrednet, action string) *daemon.APIError {
 		// Polkit is not consulted if no action is specified

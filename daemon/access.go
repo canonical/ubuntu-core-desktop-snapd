@@ -335,6 +335,29 @@ func (ac interfaceOpenAccess) CheckAccess(d *Daemon, r *http.Request, ucred *ucr
 	return checkAccess(d, r, ucred, user, opts)
 }
 
+// interfaceSnapAccess behaves like openAccess, but only allows requests from
+// the snapd-snap.socket for snaps that plug one of the provided interfaces.
+//
+// Unlike interfaceOpenAccess it does not allow requests over the main
+// snapd.socket. Those bypass the interface check to accommodate
+// snapd-control, which would make an interface-gated endpoint reachable by
+// every local user.
+type interfaceSnapAccess struct {
+	Interfaces []string
+}
+
+func (ac interfaceSnapAccess) CheckAccess(d *Daemon, r *http.Request, ucred *ucrednet, user *auth.UserState) *apiError {
+	opts := accessOptions{
+		AccessLevel: accessLevelOpen,
+		Sockets:     []string{dirs.SnapSocket},
+		InterfaceAccess: &interfaceAccessReqs{
+			Interfaces: ac.Interfaces,
+			Plug:       true,
+		},
+	}
+	return checkAccess(d, r, ucred, user, opts)
+}
+
 // interfaceAuthenticatedAccess behaves like authenticatedAccess, but also
 // allows requests from snapd-snap.socket that plug one of the provided
 // interfaces.

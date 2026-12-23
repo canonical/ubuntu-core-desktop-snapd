@@ -519,7 +519,7 @@ func updateManagedBootConfigForBootloader(dev snap.Device, mode, gadgetSnapOrDir
 	}
 	tbl, err := getBootloaderManagingItsAssets(InitramfsUbuntuBootDir, opts)
 	if err != nil {
-		if err == errBootConfigNotManaged {
+		if err == ErrBootConfigNotManaged {
 			// we're not managing this bootloader's boot config
 			return false, nil
 		}
@@ -570,7 +570,7 @@ func UpdateCommandLineForGadgetComponent(dev snap.Device, gadgetSnapOrDir, cmdli
 	// assets
 	tbl, err := getBootloaderManagingItsAssets("", opts)
 	if err != nil {
-		if err == errBootConfigNotManaged {
+		if err == ErrBootConfigNotManaged {
 			// we're not managing this bootloader's boot config
 			return false, nil
 		}

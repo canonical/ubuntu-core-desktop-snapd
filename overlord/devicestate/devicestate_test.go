@@ -3105,6 +3105,250 @@ func (s *deviceMgrSuite) TestEnsureEarlyBootXKBConfigUpdatedOnCoreDesktop(c *C) 
 	c.Assert(called, Equals, 1)
 }
 
+func (s *deviceMgrSuite) setupEarlyBootXKB(c *C, releaseVersion string) {
+	restore := release.MockReleaseInfo(&release.OS{
+		ID:        "ubuntu",
+		VersionID: releaseVersion,
+	})
+	s.AddCleanup(restore)
+
+	s.setCoreDesktopModelInState(c)
+	s.mockSystemMode(c, "run")
+
+	s.state.Lock()
+	defer s.state.Unlock()
+	s.state.Set("seeded", true)
+}
+
+func (s *deviceMgrSuite) setEarlyBootXKBFragment(c *C, fragment string) {
+	s.state.Lock()
+	defer s.state.Unlock()
+	err := devicestate.SetExtraSnapdKernelCommandLineFragment(s.state, devicestate.ExtraSnapdKernelCmdlineFragmentID("xkb"), fragment)
+	c.Assert(err, IsNil)
+	// Pretend the fragment was already applied to the boot config.
+	s.state.Set("kcmdline-pending-extra-snapd-fragments", false)
+}
+
+func (s *deviceMgrSuite) TestEarlyBootXKBStateUnsupportedNotRunMode(c *C) {
+	s.setupEarlyBootXKB(c, "26.04")
+	s.mockSystemMode(c, "install")
+
+	xkbState, err := s.mgr.GetEarlyBootXKBState()
+	c.Assert(err, IsNil)
+	c.Check(xkbState.Supported, Equals, false)
+	c.Check(xkbState.UnsupportedReason, Equals, "the system is not running in run mode")
+	c.Check(xkbState.Seeded, Equals, false)
+}
+
+func (s *deviceMgrSuite) TestEarlyBootXKBStateUnsupportedRelease(c *C) {
+	s.setupEarlyBootXKB(c, "24.04")
+
+	xkbState, err := s.mgr.GetEarlyBootXKBState()
+	c.Assert(err, IsNil)
+	c.Check(xkbState.Supported, Equals, false)
+	c.Check(xkbState.UnsupportedReason, Matches, ".*not supported on this release")
+}
+
+func (s *deviceMgrSuite) TestEarlyBootXKBStateNotSeeded(c *C) {
+	s.setupEarlyBootXKB(c, "26.04")
+
+	s.state.Lock()
+	s.state.Set("seeded", false)
+	s.state.Unlock()
+
+	xkbState, err := s.mgr.GetEarlyBootXKBState()
+	c.Assert(err, IsNil)
+	c.Check(xkbState.Supported, Equals, true)
+	c.Check(xkbState.Seeded, Equals, false)
+	c.Check(xkbState.Fragment, Equals, "")
+}
+
+func (s *deviceMgrSuite) TestEarlyBootXKBStateReady(c *C) {
+	s.setupEarlyBootXKB(c, "26.04")
+	const fragment = `snapd.xkb="fr,pc105,," snapd.xkb.full="fr|pc105||"`
+	s.setEarlyBootXKBFragment(c, fragment)
+
+	s.state.Lock()
+	chg := s.state.NewChange("apply-extra-snapd-kcmdline-fragments", "...")
+	chg.SetStatus(state.DoneStatus)
+	s.state.Unlock()
+
+	xkbState, err := s.mgr.GetEarlyBootXKBState()
+	c.Assert(err, IsNil)
+	c.Check(xkbState.Supported, Equals, true)
+	c.Check(xkbState.Seeded, Equals, true)
+	c.Check(xkbState.Fragment, Equals, fragment)
+	c.Check(xkbState.Pending, Equals, false)
+	c.Check(xkbState.ChangeID, Equals, chg.ID())
+	c.Check(xkbState.ChangeStatus, Equals, "Done")
+	c.Check(xkbState.ChangeError, Equals, "")
+	c.Check(xkbState.Busy, Equals, false)
+}
+
+func (s *deviceMgrSuite) TestSyncEarlyBootXKBFragmentCreatesChange(c *C) {
+	s.setupEarlyBootXKB(c, "26.04")
+	const fragment = `snapd.xkb="fr,pc105,," snapd.xkb.full="fr|pc105||"`
+
+	xkbState, err := s.mgr.SyncEarlyBootXKBFragment(fragment, false)
+	c.Assert(err, IsNil)
+	c.Check(xkbState.Supported, Equals, true)
+	c.Check(xkbState.Seeded, Equals, true)
+	c.Check(xkbState.Fragment, Equals, fragment)
+	c.Check(xkbState.Pending, Equals, true)
+	c.Check(xkbState.ChangeID, Not(Equals), "")
+	c.Check(xkbState.ChangeStatus, Equals, "Do")
+
+	s.state.Lock()
+	defer s.state.Unlock()
+	checkExtraSnapdFragments(c, s.state, map[string]string{"xkb": fragment})
+	checkPendingExtraSnapdFragments(c, s.state, true)
+
+	c.Assert(s.state.Changes(), HasLen, 1)
+	chg := s.state.Changes()[0]
+	c.Check(chg.Kind(), Equals, "apply-extra-snapd-kcmdline-fragments")
+	c.Check(chg.ID(), Equals, xkbState.ChangeID)
+	c.Assert(chg.Tasks(), HasLen, 1)
+	t := chg.Tasks()[0]
+	c.Check(t.Kind(), Equals, "update-gadget-cmdline")
+	var fromExtraSnapdFragments bool
+	c.Assert(t.Get("from-extra-snapd-fragments", &fromExtraSnapdFragments), IsNil)
+	c.Check(fromExtraSnapdFragments, Equals, true)
+}
+
+func (s *deviceMgrSuite) TestSyncEarlyBootXKBFragmentUnchangedWithoutForce(c *C) {
+	s.setupEarlyBootXKB(c, "26.04")
+	const fragment = `snapd.xkb="fr,pc105,,"`
+	s.setEarlyBootXKBFragment(c, fragment)
+
+	xkbState, err := s.mgr.SyncEarlyBootXKBFragment(fragment, false)
+	c.Assert(err, IsNil)
+	c.Check(xkbState.Fragment, Equals, fragment)
+	c.Check(xkbState.Pending, Equals, false)
+	c.Check(xkbState.ChangeID, Equals, "")
+
+	s.state.Lock()
+	defer s.state.Unlock()
+	checkPendingExtraSnapdFragments(c, s.state, false)
+	c.Check(s.state.Changes(), HasLen, 0)
+}
+
+func (s *deviceMgrSuite) TestSyncEarlyBootXKBFragmentUnchangedWithForce(c *C) {
+	s.setupEarlyBootXKB(c, "26.04")
+	const fragment = `snapd.xkb="fr,pc105,,"`
+	s.setEarlyBootXKBFragment(c, fragment)
+
+	xkbState, err := s.mgr.SyncEarlyBootXKBFragment(fragment, true)
+	c.Assert(err, IsNil)
+	c.Check(xkbState.Fragment, Equals, fragment)
+	c.Check(xkbState.Pending, Equals, true)
+	c.Check(xkbState.ChangeID, Not(Equals), "")
+
+	s.state.Lock()
+	defer s.state.Unlock()
+	checkPendingExtraSnapdFragments(c, s.state, true)
+	c.Assert(s.state.Changes(), HasLen, 1)
+	c.Check(s.state.Changes()[0].Kind(), Equals, "apply-extra-snapd-kcmdline-fragments")
+}
+
+func (s *deviceMgrSuite) TestSyncEarlyBootXKBFragmentInFlightChange(c *C) {
+	s.setupEarlyBootXKB(c, "26.04")
+	const fragment = `snapd.xkb="fr,pc105,,"`
+	s.setEarlyBootXKBFragment(c, fragment)
+
+	s.state.Lock()
+	existing := s.state.NewChange("apply-extra-snapd-kcmdline-fragments", "...")
+	existing.SetStatus(state.DoingStatus)
+	s.state.Unlock()
+
+	xkbState, err := s.mgr.SyncEarlyBootXKBFragment(fragment, true)
+	c.Assert(err, IsNil)
+	c.Check(xkbState.ChangeID, Equals, existing.ID())
+	c.Check(xkbState.ChangeStatus, Equals, "Doing")
+	c.Check(xkbState.Busy, Equals, false)
+
+	s.state.Lock()
+	defer s.state.Unlock()
+	c.Assert(s.state.Changes(), HasLen, 1)
+}
+
+func (s *deviceMgrSuite) TestSyncEarlyBootXKBFragmentConflict(c *C) {
+	s.setupEarlyBootXKB(c, "26.04")
+	const fragment = `snapd.xkb="fr,pc105,,"`
+	s.setEarlyBootXKBFragment(c, fragment)
+
+	s.state.Lock()
+	remodel := s.state.NewChange("remodel", "...")
+	remodel.SetStatus(state.DoingStatus)
+	s.state.Unlock()
+
+	xkbState, err := s.mgr.SyncEarlyBootXKBFragment(fragment, true)
+	c.Assert(err, IsNil)
+	c.Check(xkbState.Busy, Equals, true)
+	c.Check(xkbState.BusyReason, Matches, ".*remodeling in progress.*")
+	c.Check(xkbState.Pending, Equals, true)
+	c.Check(xkbState.ChangeID, Equals, "")
+
+	s.state.Lock()
+	defer s.state.Unlock()
+	// Only the remodel change exists, the fragment stays pending.
+	c.Assert(s.state.Changes(), HasLen, 1)
+	c.Check(s.state.Changes()[0].Kind(), Equals, "remodel")
+	checkPendingExtraSnapdFragments(c, s.state, true)
+}
+
+func (s *deviceMgrSuite) TestSyncEarlyBootXKBFragmentNotSeeded(c *C) {
+	s.setupEarlyBootXKB(c, "26.04")
+
+	s.state.Lock()
+	s.state.Set("seeded", false)
+	s.state.Unlock()
+
+	xkbState, err := s.mgr.SyncEarlyBootXKBFragment(`snapd.xkb="fr,pc105,,"`, true)
+	c.Assert(err, IsNil)
+	c.Check(xkbState.Supported, Equals, true)
+	c.Check(xkbState.Seeded, Equals, false)
+
+	s.state.Lock()
+	defer s.state.Unlock()
+	checkExtraSnapdFragments(c, s.state, nil)
+	c.Check(s.state.Changes(), HasLen, 0)
+}
+
+func (s *deviceMgrSuite) TestSyncEarlyBootXKBFragmentUnsupported(c *C) {
+	s.setupEarlyBootXKB(c, "24.04")
+
+	xkbState, err := s.mgr.SyncEarlyBootXKBFragment(`snapd.xkb="fr,pc105,,"`, true)
+	c.Assert(err, IsNil)
+	c.Check(xkbState.Supported, Equals, false)
+
+	s.state.Lock()
+	defer s.state.Unlock()
+	checkExtraSnapdFragments(c, s.state, nil)
+	c.Check(s.state.Changes(), HasLen, 0)
+}
+
+func (s *deviceMgrSuite) TestEarlyBootXKBStateChangeError(c *C) {
+	s.setupEarlyBootXKB(c, "26.04")
+	const fragment = `snapd.xkb="fr,pc105,,"`
+	s.setEarlyBootXKBFragment(c, fragment)
+
+	s.state.Lock()
+	s.state.Set("kcmdline-pending-extra-snapd-fragments", true)
+	t := s.state.NewTask("update-gadget-cmdline", "...")
+	t.Errorf("cannot reseal the TPM policy")
+	t.SetStatus(state.ErrorStatus)
+	chg := s.state.NewChange("apply-extra-snapd-kcmdline-fragments", "...")
+	chg.AddTask(t)
+	chg.SetStatus(state.ErrorStatus)
+	s.state.Unlock()
+
+	xkbState, err := s.mgr.GetEarlyBootXKBState()
+	c.Assert(err, IsNil)
+	c.Check(xkbState.ChangeID, Equals, chg.ID())
+	c.Check(xkbState.ChangeStatus, Equals, "Error")
+	c.Check(xkbState.ChangeError, testutil.Contains, "cannot reseal the TPM policy")
+}
+
 func (s *deviceMgrSuite) TestEnsureExtraSnapdKernelCommandLineFragmentsApplied(c *C) {
 	s.state.Lock()
 	defer s.state.Unlock()

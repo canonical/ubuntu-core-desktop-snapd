@@ -95,6 +95,7 @@ var api = []*Command{
 	requestsRuleCmd,
 	systemSecurebootCmd,
 	systemVolumesCmd,
+	systemEarlyBootXKBCmd,
 }
 
 type featureEndpoint struct {

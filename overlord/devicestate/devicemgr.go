@@ -2062,41 +2062,11 @@ func (m *DeviceManager) ensureExtraSnapdKernelCommandLineFragmentsApplied() erro
 	m.state.Lock()
 	defer m.state.Unlock()
 
-	var pending bool
-	if err := m.state.Get(kcmdlinePendingExtraSnapdFragmentsKey, &pending); err != nil && !errors.Is(err, state.ErrNoState) {
-		return err
-	}
-
-	if !pending {
-		// nothing to do
-		return nil
-	}
-
-	// check whether there are other changes that need to run exclusively
-	if err := snapstate.CheckChangeConflictExclusiveKinds(m.state, ""); err != nil {
-		logger.Noticef("cannot apply extra snapd kernel command line fragments: %v", err)
-		return nil
-	}
-
-	if m.changeInFlight("apply-extra-snapd-kcmdline-fragments") {
-		// avoid creating a change if one is already in-progress
-		return nil
-	}
-
-	logger.Noticef("applying pending extra snapd kernel cmdline fragments")
-
-	summary := "Apply extra snapd kernel command line fragments"
-	t := m.state.NewTask("update-gadget-cmdline", summary)
-	// make sure the change does not trigger a system restart to avoid
-	// confusion and bad UX of implicit internal updates to fragment
-	// causing a restart (e.g. a keyboard layout update causing a
-	// sudden restart).
-	t.Set("from-extra-snapd-fragments", true)
-	chg := m.state.NewChange("apply-extra-snapd-kcmdline-fragments", summary)
-	chg.AddTask(t)
-
 	logger.Trace("ensure", "manager", "DeviceManager", "func", "ensureExtraSnapdKernelCommandLineFragmentsApplied")
 
+	if _, err := m.applyPendingExtraSnapdKernelCommandLineFragments(); err != nil {
+		logger.Noticef("cannot apply extra snapd kernel command line fragments: %v", err)
+	}
 	return nil
 }
 
