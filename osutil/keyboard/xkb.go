@@ -21,9 +21,13 @@ package keyboard
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/godbus/dbus/v5"
 
@@ -31,7 +35,6 @@ import (
 	"github.com/snapcore/snapd/dirs"
 	"github.com/snapcore/snapd/logger"
 	"github.com/snapcore/snapd/osutil/inotify"
-	"github.com/snapcore/snapd/strutil"
 )
 
 type XKBConfig struct {
@@ -148,6 +151,12 @@ func CurrentXKBConfig() (*XKBConfig, error) {
 	return config, nil
 }
 
+// xkbConfigFiles lists the configuration files that are updated when the
+// system keyboard configuration changes. On Ubuntu Core Desktop these are
+// symlinks to a file on the encrypted ubuntu-data partition, so their
+// resolved targets are watched as well.
+var xkbConfigFiles = []string{"/etc/default/keyboard", "/etc/vconsole.conf"}
+
 type XKBConfigListener struct {
 	iw *inotify.Watcher
 
@@ -155,13 +164,26 @@ type XKBConfigListener struct {
 	done context.CancelFunc
 
 	cb func(config *XKBConfig)
+
+	// closeOnce makes Close idempotent, it can be called both when the
+	// context is cancelled and explicitly by the owner of the listener.
+	closeOnce sync.Once
+
+	// watchedDirs is the set of directories currently watched by the
+	// inotify watcher.
+	watchedDirs map[string]bool
+	// configPaths is the set of paths that trigger a callback, it holds
+	// the configuration files as well as their resolved symlink targets.
+	configPaths map[string]bool
 }
 
 func (w *XKBConfigListener) Close() {
-	w.done()
-	if err := w.iw.Close(); err != nil {
-		logger.Noticef("cannot close inotify watcher: %v", err)
-	}
+	w.closeOnce.Do(func() {
+		w.done()
+		if err := w.iw.Close(); err != nil {
+			logger.Noticef("cannot close inotify watcher: %v", err)
+		}
+	})
 }
 
 // NewXKBConfigListener returns a XKBConfigListener that listens
@@ -173,45 +195,151 @@ func NewXKBConfigListener(ctx context.Context, cb func(config *XKBConfig)) (*XKB
 		return nil, err
 	}
 
-	// We care about IN_MOVED_TO as well to detect configuration updates that
-	// happen atomically through replacement i.e. rename, renameat, renameat2.
-	etcDir := filepath.Join(dirs.GlobalRootDir, "/etc")
-	if err := iw.AddWatch(etcDir, inotify.InCloseWrite|inotify.InMovedTo); err != nil {
-		return nil, err
-	}
-	etcDefaultDir := filepath.Join(dirs.GlobalRootDir, "/etc/default")
-	if err := iw.AddWatch(etcDefaultDir, inotify.InCloseWrite|inotify.InMovedTo); err != nil {
-		return nil, err
-	}
-
 	ctx, cancel := context.WithCancel(ctx)
 	watcher := &XKBConfigListener{
-		iw:   iw,
-		ctx:  ctx,
-		done: cancel,
-		cb:   cb,
+		iw:          iw,
+		ctx:         ctx,
+		done:        cancel,
+		cb:          cb,
+		watchedDirs: make(map[string]bool),
+		configPaths: make(map[string]bool),
+	}
+	if err := watcher.refresh(); err != nil {
+		iw.Close()
+		cancel()
+		return nil, err
 	}
 	go watcher.loop()
 	return watcher, nil
 }
 
-func (w *XKBConfigListener) loop() {
-	var kbConfigFiles = []string{
-		filepath.Join(dirs.GlobalRootDir, "/etc/default/keyboard"),
-		filepath.Join(dirs.GlobalRootDir, "/etc/vconsole.conf"),
+// resolveSymlinkTarget returns the path that path ultimately points to,
+// following symbolic links. Unlike filepath.EvalSymlinks it does not
+// require the final target to exist, so that the directory a missing
+// target would be created in can still be watched.
+func resolveSymlinkTarget(path string) (string, error) {
+	resolved, err := filepath.EvalSymlinks(path)
+	if err == nil {
+		return resolved, nil
 	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		return "", err
+	}
+
+	// The file or its final target does not exist, resolve the parent
+	// directory and follow the last symlink manually.
+	dir, err := filepath.EvalSymlinks(filepath.Dir(path))
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			// Nothing to resolve, the directory itself is missing.
+			return path, nil
+		}
+		return "", err
+	}
+	link := filepath.Join(dir, filepath.Base(path))
+	target, err := os.Readlink(link)
+	if err != nil {
+		// Not a symlink, or it disappeared in the meantime.
+		return link, nil
+	}
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(dir, target)
+	}
+	// The target might itself be a symlink to a missing file, so only
+	// resolve its directory.
+	targetDir, err := filepath.EvalSymlinks(filepath.Dir(target))
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return target, nil
+		}
+		return "", err
+	}
+	return filepath.Join(targetDir, filepath.Base(target)), nil
+}
+
+// refresh resolves the XKB configuration files and makes sure that the
+// directories holding them and their symlink targets are watched.
+//
+// The directories are resolved again on every call because a symlink
+// might be retargeted or a missing target might be (re)created later,
+// e.g. when systemd-localed is restarted.
+func (w *XKBConfigListener) refresh() error {
+	configPaths := make(map[string]bool, 2*len(xkbConfigFiles))
+	var firstErr error
+	for _, path := range xkbConfigFiles {
+		path = filepath.Join(dirs.GlobalRootDir, path)
+		configPaths[path] = true
+
+		resolved, err := resolveSymlinkTarget(path)
+		if err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		configPaths[resolved] = true
+
+		for _, dir := range []string{filepath.Dir(path), filepath.Dir(resolved)} {
+			if err := w.addWatch(dir); err != nil {
+				if firstErr == nil {
+					firstErr = err
+				}
+			}
+		}
+	}
+	w.configPaths = configPaths
+	return firstErr
+}
+
+func (w *XKBConfigListener) addWatch(dir string) error {
+	if w.watchedDirs[dir] {
+		return nil
+	}
+	// We care about IN_MOVED_TO as well to detect configuration updates that
+	// happen atomically through replacement i.e. rename, renameat, renameat2.
+	// IN_CREATE is needed for symbolic links, which cannot be written to and
+	// thus never generate IN_CLOSE_WRITE.
+	err := w.iw.AddWatch(dir, inotify.InCreate|inotify.InCloseWrite|inotify.InMovedTo)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			// The directory does not exist, e.g. the target directory
+			// of a symlink or /etc/default on minimal systems. Try
+			// again on the next event.
+			return nil
+		}
+		return err
+	}
+	w.watchedDirs[dir] = true
+	return nil
+}
+
+func (w *XKBConfigListener) loop() {
 	for {
 		select {
 		case e := <-w.iw.Event:
-			if !strutil.ListContains(kbConfigFiles, e.Name) {
+			if e == nil {
+				// The inotify watcher was closed.
+				return
+			}
+			// Resolve the configuration files again, a symlink might
+			// have been retargeted or a missing symlink target might
+			// have been (re)created, in which case the set of watched
+			// directories changes.
+			if err := w.refresh(); err != nil {
+				logger.Noticef("cannot watch XKB configuration files: %v", err)
+			}
+			if !w.configPaths[e.Name] {
 				continue
 			}
 			// Note: Reading the XKB configuration straight after
 			// the inotify event is fine because up until systemd
 			// v259 it always reads the properties from the relevant
-			// files, and since inotify is setup to only listen for
-			// IN_CLOSE_WRITE and IN_MOVED_TO events so the content
+			// files. Since inotify is setup to listen for
+			// IN_CLOSE_WRITE and IN_MOVED_TO events, the content
 			// should have been already written and the files closed.
+			// IN_CREATE events are only generated when a symbolic
+			// link is (re)created, in which case the content is
+			// handled on a best-effort basis.
 			//
 			// Keeping this in mind, There are no guarantees that
 			// systemd's behavior stays the same, so the listener

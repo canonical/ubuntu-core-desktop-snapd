@@ -1383,6 +1383,11 @@ type deviceMgrSystemsCreateSuite struct {
 func (s *deviceMgrSystemsCreateSuite) SetUpTest(c *C) {
 	s.deviceMgrSystemsBaseSuite.SetUpTest(c)
 
+	// Do not try to set up the early boot XKB configuration, it is not
+	// relevant for these tests and would create an extra change that
+	// cannot complete here.
+	devicestate.SetEarlyBootLocaleConfigUpdatedRan(s.mgr, true)
+
 	s.state.Lock()
 	defer s.state.Unlock()
 	s.makeSnapInState(c, "pc", snap.R(1), nil, nil)

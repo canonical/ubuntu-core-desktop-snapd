@@ -45,6 +45,8 @@ type xkbTestSuite struct {
 	rootDir string
 
 	mockDBusProperties map[string]any
+
+	cancel context.CancelFunc
 }
 
 var _ = Suite(&xkbTestSuite{})
@@ -57,6 +59,7 @@ func (s *xkbTestSuite) SetUpTest(c *C) {
 	s.AddCleanup(func() { dirs.SetRootDir("") })
 
 	s.mockDBusProperties = nil
+	s.cancel = nil
 
 	systemBus, err := dbustest.Connection(func(msg *dbus.Message, n int) ([]*dbus.Message, error) {
 		c.Assert(msg.Type, Equals, dbus.TypeMethodCall)
@@ -269,6 +272,140 @@ func (s *xkbTestSuite) TestXKBConfigListener(c *C) {
 	c.Assert(os.WriteFile(vconsoleConfPath, nil, 0644), IsNil)
 	c.Assert(os.Symlink(vconsoleConfPath, kbConfPath), IsNil)
 
+	expectedConfig := &keyboard.XKBConfig{
+		Model:    "pc105",
+		Variants: []string{"", "bksl", ""},
+		Layouts:  []string{"us", "cz", "de"},
+		Options:  []string{"grp:alt_shift_toggle", "terminate:ctrl_alt_bksp"},
+	}
+	cbChan := s.newXKBConfigListener(c)
+
+	c.Assert(os.WriteFile(kbConfPath, []byte("1"), 0644), IsNil)
+	c.Assert(waitXKBConfig(c, cbChan), DeepEquals, expectedConfig)
+	c.Assert(os.WriteFile(kbConfPath, []byte("2"), 0644), IsNil)
+	c.Assert(waitXKBConfig(c, cbChan), DeepEquals, expectedConfig)
+	c.Assert(os.WriteFile(vconsoleConfPath, []byte("3"), 0644), IsNil)
+	c.Assert(waitXKBConfig(c, cbChan), DeepEquals, expectedConfig)
+	// Simulate replacement i.e. rename
+	c.Assert(osutil.AtomicWriteFile(vconsoleConfPath, []byte("4"), 0644, 0), IsNil)
+	c.Assert(waitXKBConfig(c, cbChan), DeepEquals, expectedConfig)
+	c.Assert(os.WriteFile(vconsoleConfPath, []byte("5"), 0644), IsNil)
+	c.Assert(waitXKBConfig(c, cbChan), DeepEquals, expectedConfig)
+	c.Assert(os.WriteFile(vconsoleConfPath, []byte("6"), 0644), IsNil)
+	c.Assert(waitXKBConfig(c, cbChan), DeepEquals, expectedConfig)
+
+	// Unrelated files in the watched directories do not trigger
+	// notifications.
+	c.Assert(os.WriteFile(filepath.Join(s.rootDir, "/etc/unrelated"), []byte("7"), 0644), IsNil)
+	checkNoXKBConfig(c, cbChan)
+
+	c.Assert(os.WriteFile(vconsoleConfPath, []byte("8"), 0644), IsNil)
+	c.Assert(waitXKBConfig(c, cbChan), DeepEquals, expectedConfig)
+
+	// Cancelling the context closes the inotify watcher, no further
+	// notifications are reported.
+	s.cancel()
+	// Wait to make sure we don't accidentally check number of calls
+	// before inotify gets a chance to detect the event.
+	time.Sleep(20 * time.Millisecond)
+	c.Assert(os.WriteFile(vconsoleConfPath, []byte("9"), 0644), IsNil)
+	checkNoXKBConfig(c, cbChan)
+}
+
+// TestXKBConfigListenerSymlinkToOtherDirectory checks that updates are
+// detected when the configuration files are symlinks to a file in another
+// directory, as is the case on Ubuntu Core Desktop where /etc/vconsole.conf
+// and /etc/default/keyboard are symlinks to /etc/writable/vconsole.conf.
+func (s *xkbTestSuite) TestXKBConfigListenerSymlinkToOtherDirectory(c *C) {
+	writableDir := filepath.Join(s.rootDir, "/etc/writable")
+	c.Assert(os.MkdirAll(writableDir, 0755), IsNil)
+	c.Assert(os.MkdirAll(filepath.Join(s.rootDir, "/etc/default"), 0755), IsNil)
+
+	targetPath := filepath.Join(writableDir, "vconsole.conf")
+	c.Assert(os.WriteFile(targetPath, []byte("KEYMAP=us\n"), 0644), IsNil)
+	vconsoleConfPath := filepath.Join(s.rootDir, "/etc/vconsole.conf")
+	kbConfPath := filepath.Join(s.rootDir, "/etc/default/keyboard")
+	c.Assert(os.Symlink(targetPath, vconsoleConfPath), IsNil)
+	c.Assert(os.Symlink(targetPath, kbConfPath), IsNil)
+
+	cbChan := s.newXKBConfigListener(c)
+
+	// A write through the symlink is reported.
+	c.Assert(os.WriteFile(vconsoleConfPath, []byte("1"), 0644), IsNil)
+	c.Assert(waitXKBConfig(c, cbChan), NotNil)
+
+	// An atomic replacement in the target directory, as done by
+	// systemd-localed, is reported.
+	c.Assert(osutil.AtomicWriteFile(targetPath, []byte("2"), 0644, 0), IsNil)
+	c.Assert(waitXKBConfig(c, cbChan), NotNil)
+
+	// So is a write through the other symlink pointing to the same
+	// target.
+	c.Assert(os.WriteFile(kbConfPath, []byte("3"), 0644), IsNil)
+	c.Assert(waitXKBConfig(c, cbChan), NotNil)
+}
+
+// TestXKBConfigListenerMissingFiles checks that a listener can be created
+// when the configuration files or their symlink targets do not exist yet,
+// and that later updates are still detected.
+func (s *xkbTestSuite) TestXKBConfigListenerMissingFiles(c *C) {
+	writableDir := filepath.Join(s.rootDir, "/etc/writable")
+	c.Assert(os.MkdirAll(writableDir, 0755), IsNil)
+	c.Assert(os.MkdirAll(filepath.Join(s.rootDir, "/etc/default"), 0755), IsNil)
+
+	// Both configuration files are symlinks to a file that does not
+	// exist yet.
+	targetPath := filepath.Join(writableDir, "vconsole.conf")
+	c.Assert(os.Symlink(targetPath, filepath.Join(s.rootDir, "/etc/vconsole.conf")), IsNil)
+	c.Assert(os.Symlink(targetPath, filepath.Join(s.rootDir, "/etc/default/keyboard")), IsNil)
+
+	cbChan := s.newXKBConfigListener(c)
+
+	// The target is created for the first time, e.g. by systemd-localed
+	// after a restart.
+	c.Assert(osutil.AtomicWriteFile(targetPath, []byte("1"), 0644, 0), IsNil)
+	c.Assert(waitXKBConfig(c, cbChan), NotNil)
+
+	// The target is removed and recreated.
+	c.Assert(os.Remove(targetPath), IsNil)
+	c.Assert(osutil.AtomicWriteFile(targetPath, []byte("2"), 0644, 0), IsNil)
+	c.Assert(waitXKBConfig(c, cbChan), NotNil)
+}
+
+// TestXKBConfigListenerSymlinkRecreated checks that configuration files
+// that do not exist when the listener is created, or that are retargeted
+// later, are still detected.
+func (s *xkbTestSuite) TestXKBConfigListenerSymlinkRecreated(c *C) {
+	writableDir := filepath.Join(s.rootDir, "/etc/writable")
+	otherDir := filepath.Join(s.rootDir, "/etc/other")
+	c.Assert(os.MkdirAll(writableDir, 0755), IsNil)
+	c.Assert(os.MkdirAll(otherDir, 0755), IsNil)
+	c.Assert(os.MkdirAll(filepath.Join(s.rootDir, "/etc/default"), 0755), IsNil)
+
+	cbChan := s.newXKBConfigListener(c)
+
+	targetPath := filepath.Join(writableDir, "vconsole.conf")
+	c.Assert(os.WriteFile(targetPath, []byte("1"), 0644), IsNil)
+	vconsoleConfPath := filepath.Join(s.rootDir, "/etc/vconsole.conf")
+	c.Assert(os.Symlink(targetPath, vconsoleConfPath), IsNil)
+	c.Assert(waitXKBConfig(c, cbChan), NotNil)
+
+	// The symlink is retargeted to a file in another directory.
+	otherTargetPath := filepath.Join(otherDir, "vconsole.conf")
+	c.Assert(os.WriteFile(otherTargetPath, []byte("2"), 0644), IsNil)
+	c.Assert(os.Remove(vconsoleConfPath), IsNil)
+	c.Assert(os.Symlink(otherTargetPath, vconsoleConfPath), IsNil)
+	c.Assert(waitXKBConfig(c, cbChan), NotNil)
+
+	// Updates to the new target are reported, which means that its
+	// directory is watched.
+	c.Assert(osutil.AtomicWriteFile(otherTargetPath, []byte("3"), 0644, 0), IsNil)
+	c.Assert(waitXKBConfig(c, cbChan), NotNil)
+}
+
+// newXKBConfigListener creates a listener with a mocked XKB configuration
+// and returns a channel receiving the reported configurations.
+func (s *xkbTestSuite) newXKBConfigListener(c *C) chan *keyboard.XKBConfig {
 	s.mockDBusProperties = map[string]any{
 		"X11Model":   "pc105",
 		"X11Layout":  "us,cz,de",
@@ -277,44 +414,38 @@ func (s *xkbTestSuite) TestXKBConfigListener(c *C) {
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
+	s.cancel = cancel
+	s.AddCleanup(cancel)
 
-	called := 0
-	cbChan := make(chan bool)
-	cb := func(config *keyboard.XKBConfig) {
-		called++
-		c.Assert(config, DeepEquals, &keyboard.XKBConfig{
-			Model:    "pc105",
-			Variants: []string{"", "bksl", ""},
-			Layouts:  []string{"us", "cz", "de"},
-			Options:  []string{"grp:alt_shift_toggle", "terminate:ctrl_alt_bksp"},
-		})
-		cbChan <- true
-	}
-	listener, err := keyboard.NewXKBConfigListener(ctx, cb)
+	cbChan := make(chan *keyboard.XKBConfig, 10)
+	listener, err := keyboard.NewXKBConfigListener(ctx, func(config *keyboard.XKBConfig) {
+		cbChan <- config
+	})
 	c.Assert(err, IsNil)
 	c.Check(listener, NotNil)
+	s.AddCleanup(listener.Close)
 
-	c.Assert(os.WriteFile(kbConfPath, []byte("1"), 0644), IsNil)
-	<-cbChan
-	c.Assert(os.WriteFile(kbConfPath, []byte("2"), 0644), IsNil)
-	<-cbChan
-	c.Assert(os.WriteFile(vconsoleConfPath, []byte("3"), 0644), IsNil)
-	<-cbChan
-	// Simulate replacement i.e. rename
-	c.Assert(osutil.AtomicWriteFile(vconsoleConfPath, []byte("4"), 0644, 0), IsNil)
-	<-cbChan
-	c.Assert(os.WriteFile(vconsoleConfPath, []byte("5"), 0644), IsNil)
-	<-cbChan
-	c.Assert(os.WriteFile(vconsoleConfPath, []byte("6"), 0644), IsNil)
-	<-cbChan
+	return cbChan
+}
 
-	c.Assert(called, Equals, 6)
+// waitXKBConfig waits for a configuration change notification and returns
+// the reported configuration.
+func waitXKBConfig(c *C, cbChan <-chan *keyboard.XKBConfig) *keyboard.XKBConfig {
+	select {
+	case config := <-cbChan:
+		return config
+	case <-time.After(10 * time.Second):
+		c.Fatal("timed out waiting for XKB configuration change notification")
+		return nil
+	}
+}
 
-	cancel()
-	// Wait to make sure we don't accidentally check number of calls
-	// before inotify gets a chance to detect the event.
-	time.Sleep(20 * time.Millisecond)
-	c.Assert(os.WriteFile(vconsoleConfPath, []byte("4"), 0644), IsNil)
-	// Context cancellation closes the inotify watcher.
-	c.Assert(called, Equals, 6)
+// checkNoXKBConfig checks that no configuration change notification is
+// reported.
+func checkNoXKBConfig(c *C, cbChan <-chan *keyboard.XKBConfig) {
+	select {
+	case config := <-cbChan:
+		c.Fatalf("unexpected XKB configuration change notification: %#v", config)
+	case <-time.After(50 * time.Millisecond):
+	}
 }

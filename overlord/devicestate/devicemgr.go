@@ -1995,13 +1995,13 @@ func (m *DeviceManager) ensureEarlyBootXKBConfigUpdated() error {
 
 	m.ensureEarlyBootLocaleConfigUpdatedRan = true
 
-	deviceCtx, err := DeviceCtx(m.state, nil, nil)
-	if err != nil {
+	if _, err := DeviceCtx(m.state, nil, nil); err != nil {
 		return err
 	}
-	// Only setup early boot XKB configs for hybrid systems
-	// with versions 25.10 or higher for FDE.
-	supported, err := install.CheckHybridQuestingRelease(deviceCtx.Model())
+	// Only setup early boot XKB configs on releases that support it,
+	// i.e. Ubuntu 25.10 or higher. Both hybrid classic and Core Desktop
+	// models are supported.
+	supported, err := install.CheckQuestingRelease()
 	if err != nil {
 		return err
 	}

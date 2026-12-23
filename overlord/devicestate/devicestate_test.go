@@ -405,6 +405,35 @@ func (s *deviceMgrSuite) setHybridModelInState(c *C) {
 	})
 }
 
+func (s *deviceMgrSuite) setCoreDesktopModelInState(c *C) {
+	s.state.Lock()
+	defer s.state.Unlock()
+
+	s.makeModelAssertionInState(c, "canonical", "core-desktop", map[string]any{
+		"architecture": "amd64",
+		"base":         "core26",
+		"grade":        "dangerous",
+		"snaps": []any{
+			map[string]any{
+				"name": "pc-kernel",
+				"id":   snaptest.AssertedSnapID("pc-kernel"),
+				"type": "kernel",
+			},
+			map[string]any{
+				"name": "pc",
+				"id":   snaptest.AssertedSnapID("pc"),
+				"type": "gadget",
+			},
+		},
+	})
+
+	devicestatetest.SetDevice(s.state, &auth.DeviceState{
+		Brand:  "canonical",
+		Model:  "core-desktop",
+		Serial: "serialserialserial",
+	})
+}
+
 func (s *deviceMgrBaseSuite) setupBrands() {
 	assertstatetest.AddMany(s.state, s.brands.AccountsAndKeys("my-brand")...)
 	otherAcct := assertstest.NewAccount(s.storeSigning, "other-brand", map[string]any{
@@ -2978,6 +3007,96 @@ func (s *deviceMgrSuite) TestEnsureEarlyBootXKBConfigUpdatedOnHybrid(c *C) {
 	checkExtraSnapdFragments(c, s.state, map[string]string{"xkb": `snapd.xkb="us,pc104,,"`})
 	checkPendingExtraSnapdFragments(c, s.state, false)
 	s.state.Set("kcmdline-pending-extra-snapd-fragments", false)
+	s.state.Unlock()
+
+	// Double check that initialization ran once.
+	c.Assert(called, Equals, 1)
+}
+
+func (s *deviceMgrSuite) TestEnsureEarlyBootXKBConfigUpdatedOnCoreDesktop(c *C) {
+	// Mock Resolute Core Desktop system, which is not a hybrid classic
+	// model.
+	restore := release.MockReleaseInfo(&release.OS{
+		ID:        "ubuntu",
+		VersionID: "26.04",
+	})
+	defer restore()
+	s.setCoreDesktopModelInState(c)
+	s.mockSystemMode(c, "run")
+
+	s.state.Lock()
+	s.state.Set("seeded", true)
+	s.state.Unlock()
+
+	mockConf := keyboard.XKBConfig{
+		Model:    "pc105",
+		Variants: nil,
+		Layouts:  []string{"uk"},
+		Options:  nil,
+	}
+
+	called := 0
+	restore = devicestate.MockKeyboardCurrentXKBConfig(func() (*keyboard.XKBConfig, error) {
+		called++
+		return &mockConf, nil
+	})
+	defer restore()
+
+	var ensureCallback func(config *keyboard.XKBConfig)
+	restore = devicestate.MockKeyboardNewXKBConfigListener(func(ctx context.Context, cb func(config *keyboard.XKBConfig)) (*keyboard.XKBConfigListener, error) {
+		ensureCallback = cb
+		return nil, nil
+	})
+	defer restore()
+
+	for i := 0; i < 10; i++ {
+		err := devicestate.EnsureEarlyBootXKBConfigUpdated(s.mgr)
+		c.Assert(err, IsNil)
+	}
+
+	// Ensure method only runs once to initialize the XKB
+	// config and setup the XKB listener.
+	c.Assert(called, Equals, 1)
+
+	s.state.Lock()
+	checkExtraSnapdFragments(c, s.state, map[string]string{"xkb": `snapd.xkb="uk,pc105,,"`})
+	checkPendingExtraSnapdFragments(c, s.state, true)
+	s.state.Unlock()
+
+	// The pending fragment is applied through the update-gadget-cmdline
+	// task.
+	err := devicestate.EnsureExtraSnapdKernelCommandLineFragmentsApplied(s.mgr)
+	c.Assert(err, IsNil)
+
+	s.state.Lock()
+	c.Assert(s.state.Changes(), HasLen, 1)
+	chg := s.state.Changes()[0]
+	c.Check(chg.Kind(), Equals, "apply-extra-snapd-kcmdline-fragments")
+	c.Assert(chg.Tasks(), HasLen, 1)
+	c.Check(chg.Tasks()[0].Kind(), Equals, "update-gadget-cmdline")
+	chg.SetStatus(state.DoneStatus)
+	s.state.Unlock()
+
+	// A later keyboard layout change is picked up by the listener and
+	// updates the kernel command line fragment again.
+	mockConf.Model = "pc104"
+	mockConf.Layouts = []string{"us"}
+	ensureCallback(&mockConf)
+
+	s.state.Lock()
+	checkExtraSnapdFragments(c, s.state, map[string]string{"xkb": `snapd.xkb="us,pc104,,"`})
+	checkPendingExtraSnapdFragments(c, s.state, true)
+	s.state.Unlock()
+
+	err = devicestate.EnsureExtraSnapdKernelCommandLineFragmentsApplied(s.mgr)
+	c.Assert(err, IsNil)
+
+	s.state.Lock()
+	c.Assert(s.state.Changes(), HasLen, 2)
+	chg = s.state.Changes()[1]
+	c.Check(chg.Kind(), Equals, "apply-extra-snapd-kcmdline-fragments")
+	c.Assert(chg.Tasks(), HasLen, 1)
+	c.Check(chg.Tasks()[0].Kind(), Equals, "update-gadget-cmdline")
 	s.state.Unlock()
 
 	// Double check that initialization ran once.

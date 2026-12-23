@@ -515,14 +515,10 @@ func preinstallCheckSupportedWithEnvFallback(model *asserts.Model) (bool, error)
 	return CheckHybridQuestingRelease(model)
 }
 
-// CheckHybridQuestingRelease returns true if the given model and runtime release
-// information indicates that this is a hybrid Ubuntu system with a version of
-// 25.10 or higher.
-func CheckHybridQuestingRelease(model *asserts.Model) (bool, error) {
-	if !model.HybridClassic() {
-		return false, nil
-	}
-
+// CheckQuestingRelease returns true if the runtime release information
+// indicates that this is an Ubuntu system with a version of 25.10 or
+// higher.
+func CheckQuestingRelease() (bool, error) {
 	if release.ReleaseInfo.ID != "ubuntu" {
 		logger.Noticef("unexpected OS release ID %q", release.ReleaseInfo.ID)
 		return false, nil
@@ -535,6 +531,17 @@ func CheckHybridQuestingRelease(model *asserts.Model) (bool, error) {
 	}
 
 	return cmp >= 0, nil
+}
+
+// CheckHybridQuestingRelease returns true if the given model and runtime release
+// information indicates that this is a hybrid Ubuntu system with a version of
+// 25.10 or higher.
+func CheckHybridQuestingRelease(model *asserts.Model) (bool, error) {
+	if !model.HybridClassic() {
+		return false, nil
+	}
+
+	return CheckQuestingRelease()
 }
 
 func orderedCurrentBootImages(model *asserts.Model) ([]string, error) {
